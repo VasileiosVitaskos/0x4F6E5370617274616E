@@ -44,7 +44,13 @@ void znorm_row(double *x, int m) {
   mean = sum / m;
 
   for (int i = 0; i < m; i++) {
-    variance += pow(x[i] - mean, 2);
+    /* d * d, not pow(d, 2). glibc's pow is not always correctly rounded
+       (measured: 1 ulp off d * d in 16643 of 2e7 random values), and gcc
+       turns pow(d, 2) into d * d at -O2 but calls pow at -O0, so the debug
+       and the optimised builds wrote bases that differed in the last bit.
+       numpy's (x - mean) ** 2 in the reference is d * d as well. */
+    double d = x[i] - mean;
+    variance += d * d;
   }
 
   /* Divide by m, not m-1. The reference does the same, and matching it

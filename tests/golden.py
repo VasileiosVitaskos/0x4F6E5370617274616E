@@ -8,6 +8,7 @@ later checks that the refactored C writes exactly the same, byte for byte.
     python3 tests/golden.py record            the photograph, done ONCE
     python3 tests/golden.py check             after every change
     python3 tests/golden.py check --cases tsb_drift raw_levels
+    python3 tests/golden.py check --release   the -O2 builds, same golden
 
 What is compared, per case:
     words.csv, epochs.csv, settings.cfg, every dict_n.csv and basis_n.csv,
@@ -51,6 +52,13 @@ DATA = os.path.join(GOLD, "data")
 BINS = {
     "B": os.path.join(ROOT, "build", "spartan_toy_dbg"),
     "A": os.path.join(ROOT, "build", "spartan_A_dbg"),
+}
+# The optimised builds, for check --release: the debug and the -O2 builds
+# must write the same numbers, or the library (-O2) and the golden (debug)
+# could never agree
+RELEASE_BINS = {
+    "B": os.path.join(ROOT, "build", "spartan_toy"),
+    "A": os.path.join(ROOT, "build", "spartan_A"),
 }
 
 # Settings of the generated cases. Test settings, not algorithm defaults: they
@@ -258,7 +266,10 @@ def selected(names):
 def check_bins(cases):
     for b in sorted({c[1] for c in cases}):
         if not os.path.exists(BINS[b]):
-            sys.exit("missing %s: build it first (make debug, make A-debug)" % BINS[b])
+            sys.exit(
+                "missing %s: build it first (make debug A-debug, or "
+                "make all A for --release)" % BINS[b]
+            )
 
 
 def header(cmd):
@@ -373,7 +384,14 @@ def main():
     r.add_argument("--force", action="store_true", help="overwrite an existing golden")
     c = sub.add_parser("check", help="compare the current C to the golden")
     c.add_argument("--cases", nargs="*", default=None)
+    c.add_argument(
+        "--release",
+        action="store_true",
+        help="check the -O2 builds instead of the debug ones",
+    )
     args = ap.parse_args()
+    if getattr(args, "release", False):
+        BINS.update(RELEASE_BINS)
     return record(args) if args.cmd == "record" else check(args)
 
 
