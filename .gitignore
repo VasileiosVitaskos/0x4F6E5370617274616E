@@ -10,6 +10,7 @@ tests/*/data/
 tests/*/ref/
 tests/*/truth/
 tests/real/
+tests/golden/_run/
 
 # sweep results
 out/

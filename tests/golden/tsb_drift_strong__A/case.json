@@ -1,0 +1,8 @@
+{
+ "name": "tsb_drift_strong",
+ "build": "A",
+ "input": "tests/tsb/data/tsb_drift_strong.frames",
+ "input_sha256": "ded3b1164e8c708e57468c187ab1848bf44368e6e4f9d8341dba30e2a9657d35",
+ "channels": 1,
+ "extra": {}
+}

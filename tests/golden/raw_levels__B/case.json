@@ -1,0 +1,16 @@
+{
+ "name": "raw_levels",
+ "build": "B",
+ "input": "gen:raw_levels",
+ "input_sha256": "52388a52c0097cce569148a513ebb4af9dc3b7083ba75bae043362a82430cb82",
+ "channels": 1,
+ "extra": {
+  "window": 100,
+  "stride": 10,
+  "components": 16,
+  "total_bits": 64,
+  "ring_window": 256,
+  "warmup": 256,
+  "window_znorm": "false"
+ }
+}

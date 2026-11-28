@@ -53,7 +53,9 @@ $(BIN)/spartan_A: $(SRC) $(HDR) | $(BIN)
 
 $(BIN)/spartan_toy_dbg: $(SRC) $(HDR) | $(BIN)
 	$(CC) $(DBGFLAGS) $(SRC) -o $@ $(LDLIBS)
-
+# The A design with the same sanitizers, for tests/golden.py
+$(BIN)/spartan_A_dbg: $(SRC) $(HDR) | $(BIN)
+	$(CC) $(DBGFLAGS) -DSTAGING_A $(SRC) -o $@ $(LDLIBS)
 # These need -Isrc and the driver does not. A quoted include searches the
 # folder of the file doing the including first: src/main.c finds src/spartan.h
 # for free, tests/unit/test_daa.c does not
@@ -64,7 +66,7 @@ $(BIN)/test_ring: tests/unit/test_ring.c $(LIBSRC) $(HDR) | $(BIN)
 	$(CC) $(DBGFLAGS) -Isrc $< $(LIBSRC) -o $@ $(LDLIBS)
 
 A: $(BIN)/spartan_A
-
+A-debug: $(BIN)/spartan_A_dbg
 debug: $(BIN)/spartan_toy_dbg
 
 unit: $(BIN)/test_daa $(BIN)/test_ring
@@ -128,6 +130,14 @@ golden: $(BIN)/spartan_toy_dbg
 	@grep -E $(KEEP) $(OUT_DIR)/golden.log > $(GOLD)/summary.txt
 	@echo "golden updated in $(GOLD), read it before you commit it:"
 	@cat $(GOLD)/summary.txt
+
+# Everything a run writes, both designs, against the photograph taken before
+# the library refactor. record is done ONCE and refuses to overwrite
+golden-record: $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg
+	$(PYTHON) tests/golden.py record
+
+golden-check: $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg
+	$(PYTHON) tests/golden.py check
 
 # Build products and run outputs only. Sweep results in out/ are kept: they
 # take tens of minutes to make

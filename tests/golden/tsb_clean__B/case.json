@@ -1,0 +1,8 @@
+{
+ "name": "tsb_clean",
+ "build": "B",
+ "input": "tests/tsb/data/tsb_clean.frames",
+ "input_sha256": "325c8893074b7cabde4965de2e86c2eb81e21f76d825c9f147005dedb72e2d78",
+ "channels": 1,
+ "extra": {}
+}

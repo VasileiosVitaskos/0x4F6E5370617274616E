@@ -1,0 +1,14 @@
+{
+ "name": "mv3_channels",
+ "build": "B",
+ "input": "gen:mv3",
+ "input_sha256": "f7d4c6607bf3145b809b7564484d8dadbf4b4e66407685e52872823baf72adb3",
+ "channels": 3,
+ "extra": {
+  "window": 64,
+  "components": 8,
+  "total_bits": 16,
+  "ring_window": 256,
+  "warmup": 256
+ }
+}
