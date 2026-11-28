@@ -1,0 +1,8 @@
+{
+ "name": "tsb_noisy",
+ "build": "B",
+ "input": "tests/tsb/data/tsb_noisy.frames",
+ "input_sha256": "7f88f5f82bc887af6760303646fd8738c6bdb6cdeb79551884769f0115e6e9da",
+ "channels": 1,
+ "extra": {}
+}
