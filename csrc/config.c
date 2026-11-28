@@ -7,6 +7,9 @@
  * afternoon wondering why a knob did nothing.
  */
 
+// fmemopen (config_load_text) is POSIX, not C11
+#define _POSIX_C_SOURCE 200809L
+
 #include "config.h"
 
 #include <ctype.h>
@@ -180,16 +183,15 @@ static int validate(const Config *c) {
 
 /* ---------------- the reader ---------------- */
 
-int config_load(const char *path, Config *cfg, RunOptions *run) {
+/* Reads "key = value" lines from f until its end, then resolves the defaults
+ * that depend on other settings and validates. The one reader behind both
+ * config_load (a file on disk) and config_load_text (a string), so a
+ * settings file and a settings string can never be read differently.
+ * Does not close f. */
+static int load_lines(FILE *f, Config *cfg, RunOptions *run) {
   config_defaults(cfg, run);
   long stride = UNSET, total_bits = UNSET, warmup = UNSET;
   long angle_period = UNSET;
-
-  FILE *f = fopen(path, "r");
-  if (!f) {
-    fprintf(stderr, "config: cannot open '%s'\n", path);
-    return -1;
-  }
 
   char line[1024];
   int lineno = 0;
@@ -334,7 +336,6 @@ int config_load(const char *path, Config *cfg, RunOptions *run) {
     break;
   }
 
-  fclose(f);
   if (rc != 0)
     return rc;
 
@@ -358,6 +359,33 @@ int config_load(const char *path, Config *cfg, RunOptions *run) {
       (angle_period == UNSET) ? cfg->gs_period : (int)angle_period;
 
   return validate(cfg);
+}
+
+int config_load(const char *path, Config *cfg, RunOptions *run) {
+  FILE *f = fopen(path, "r");
+  if (!f) {
+    fprintf(stderr, "config: cannot open '%s'\n", path);
+    return -1;
+  }
+  int rc = load_lines(f, cfg, run);
+  fclose(f);
+  return rc;
+}
+
+int config_load_text(const char *text, Config *cfg, RunOptions *run) {
+  // fmemopen hands the string out as if it were a file, so the very same
+  // load_lines reads it. A size of 0 is refused by some C libraries, and an
+  // empty text means "every default", which a lone newline also says
+  if (!text || !text[0])
+    text = "\n";
+  FILE *f = fmemopen((void *)text, strlen(text), "r");
+  if (!f) {
+    fprintf(stderr, "config: cannot read the settings text\n");
+    return -1;
+  }
+  int rc = load_lines(f, cfg, run);
+  fclose(f);
+  return rc;
 }
 
 /* ---------------- echo ---------------- */

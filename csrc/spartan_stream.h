@@ -69,6 +69,45 @@ typedef struct {
 SpartanStream *spartan_stream_create(const Config *cfg, FILE *log);
 
 /**
+ * @brief Allocates a stream from settings TEXT, the format of a settings
+ * file ("key = value" lines).
+ *
+ * The entry point for a caller with no Config of its own (the Python
+ * binding): the text goes through config_load_text, so the same parser,
+ * defaults and validation as the CLI apply. Keys about files (input, words,
+ * out_dir, pretty) are accepted and ignored.
+ *
+ * @param settings Zero-terminated settings text; empty means every default.
+ * @param log Diagnostics, or NULL for silence. Settings errors always go to
+ * stderr, where config.c prints them.
+ * @return The stream, or NULL if the settings were refused or an allocation
+ * failed.
+ */
+SpartanStream *spartan_stream_open(const char *settings, FILE *log);
+
+/**
+ * @brief The settings in force as text, every default resolved: the same
+ * text the CLI writes to settings.cfg, the two '# const' lines included.
+ *
+ * @param buf Where to write it, zero-terminated, at most cap bytes.
+ * @param cap Size of buf [bytes].
+ * @return The length of the whole text [bytes, without the terminator], or
+ * -1 on failure. A return >= cap means buf was too small and holds a
+ * truncated copy: call again with a buffer of return + 1.
+ */
+long spartan_stream_settings(const SpartanStream *s, char *buf, long cap);
+
+/**
+ * @brief sizeof(SpartanStep) for which = 0, sizeof(SpartanStats) for which
+ * = 1, 0 otherwise [bytes].
+ *
+ * The Python binding mirrors these two structs. It compares its own sizes
+ * with these at load time, so a field added on one side only stops the
+ * binding with a message instead of reading shifted numbers.
+ */
+long spartan_stream_sizeof(int which);
+
+/**
  * @brief Frees everything the stream allocated. NULL is allowed.
  */
 void spartan_stream_free(SpartanStream *s);
