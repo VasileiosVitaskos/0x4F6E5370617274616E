@@ -11,9 +11,9 @@ SPARTAN_REPO = ~/dev/SPARTAN-main
 
 # Everything except main.c, so a unit test can link the same code without
 # dragging in a second main()
-LIBSRC = src/spartan.c src/stream.c src/config.c
-SRC    = $(LIBSRC) src/main.c
-HDR    = src/spartan.h src/stream.h src/config.h
+LIBSRC = csrc/spartan.c csrc/spartan_stream.c csrc/stream.c csrc/config.c
+SRC    = $(LIBSRC) csrc/main.c
+HDR    = csrc/spartan.h csrc/spartan_stream.h csrc/stream.h csrc/config.h
 
 BIN = build
 
@@ -56,14 +56,14 @@ $(BIN)/spartan_toy_dbg: $(SRC) $(HDR) | $(BIN)
 # The A design with the same sanitizers, for tests/golden.py
 $(BIN)/spartan_A_dbg: $(SRC) $(HDR) | $(BIN)
 	$(CC) $(DBGFLAGS) -DSTAGING_A $(SRC) -o $@ $(LDLIBS)
-# These need -Isrc and the driver does not. A quoted include searches the
-# folder of the file doing the including first: src/main.c finds src/spartan.h
+# These need -Icsrc and the driver does not. A quoted include searches the
+# folder of the file doing the including first: csrc/main.c finds csrc/spartan.h
 # for free, tests/unit/test_daa.c does not
 $(BIN)/test_daa: tests/unit/test_daa.c $(LIBSRC) $(HDR) | $(BIN)
-	$(CC) $(DBGFLAGS) -Isrc $< $(LIBSRC) -o $@ $(LDLIBS)
+	$(CC) $(DBGFLAGS) -Icsrc $< $(LIBSRC) -o $@ $(LDLIBS)
 
 $(BIN)/test_ring: tests/unit/test_ring.c $(LIBSRC) $(HDR) | $(BIN)
-	$(CC) $(DBGFLAGS) -Isrc $< $(LIBSRC) -o $@ $(LDLIBS)
+	$(CC) $(DBGFLAGS) -Icsrc $< $(LIBSRC) -o $@ $(LDLIBS)
 
 A: $(BIN)/spartan_A
 A-debug: $(BIN)/spartan_A_dbg
