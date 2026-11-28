@@ -53,9 +53,11 @@ $(BIN)/spartan_A: $(SRC) $(HDR) | $(BIN)
 
 $(BIN)/spartan_toy_dbg: $(SRC) $(HDR) | $(BIN)
 	$(CC) $(DBGFLAGS) $(SRC) -o $@ $(LDLIBS)
+
 # The A design with the same sanitizers, for tests/golden.py
 $(BIN)/spartan_A_dbg: $(SRC) $(HDR) | $(BIN)
 	$(CC) $(DBGFLAGS) -DSTAGING_A $(SRC) -o $@ $(LDLIBS)
+
 # These need -Icsrc and the driver does not. A quoted include searches the
 # folder of the file doing the including first: csrc/main.c finds csrc/spartan.h
 # for free, tests/unit/test_daa.c does not
@@ -66,8 +68,21 @@ $(BIN)/test_ring: tests/unit/test_ring.c $(LIBSRC) $(HDR) | $(BIN)
 	$(CC) $(DBGFLAGS) -Icsrc $< $(LIBSRC) -o $@ $(LDLIBS)
 
 A: $(BIN)/spartan_A
-A-debug: $(BIN)/spartan_A_dbg
+
 debug: $(BIN)/spartan_toy_dbg
+
+A-debug: $(BIN)/spartan_A_dbg
+
+# The libraries the Python binding loads: everything but main.c, built as
+# position-independent code (-fPIC) so the loader can place it at any
+# address, and -shared so it is a library and not a program
+$(BIN)/libspartan.so: $(LIBSRC) $(HDR) | $(BIN)
+	$(CC) $(CFLAGS) -fPIC -shared $(LIBSRC) -o $@ $(LDLIBS)
+
+$(BIN)/libspartan_A.so: $(LIBSRC) $(HDR) | $(BIN)
+	$(CC) $(CFLAGS) -fPIC -shared -DSTAGING_A $(LIBSRC) -o $@ $(LDLIBS)
+
+lib: $(BIN)/libspartan.so $(BIN)/libspartan_A.so
 
 unit: $(BIN)/test_daa $(BIN)/test_ring
 	@./$(BIN)/test_daa
@@ -136,8 +151,9 @@ golden: $(BIN)/spartan_toy_dbg
 golden-record: $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg
 	$(PYTHON) tests/golden.py record
 
-golden-check: $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg
+golden-check: $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg $(BIN)/spartan_toy $(BIN)/spartan_A
 	$(PYTHON) tests/golden.py check
+	$(PYTHON) tests/golden.py check --release
 
 # Build products and run outputs only. Sweep results in out/ are kept: they
 # take tens of minutes to make
@@ -145,4 +161,4 @@ clean:
 	rm -rf $(BIN)
 	rm -rf tests/*/out
 
-.PHONY: all A debug unit data run compare truth sweep sweep-plan check affine golden clean
+.PHONY: all A debug A-debug lib golden-record golden-check unit data run compare truth sweep sweep-plan check affine golden clean
