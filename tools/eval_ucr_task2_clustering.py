@@ -14,6 +14,7 @@ Place this file in:  tools/eval_ucr_task2_clustering.py
 """
 
 import argparse
+import concurrent.futures
 import csv
 import gc
 import math
@@ -21,6 +22,12 @@ import os
 import subprocess
 import sys
 import time
+
+# One BLAS thread per process: the datasets already run in parallel, and
+# a fixed summation order makes every run give the same numbers
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
 import numpy as np
 
 try:
@@ -611,6 +618,39 @@ def generate_clustering_figures(out_dir, summary_rows):
             )
 
 
+_WORKER = {}
+
+
+def _init_worker(repo):
+    """Each worker process loads their SPARTAN class and distances once."""
+    _WORKER["sp"] = load_spartan_class(repo)
+    _WORKER["dm"] = load_their_distances(repo)
+
+
+def _eval_one(job):
+    """One dataset of one setting, in a worker. Every dataset writes only its
+    own run folders (runs/<name>, runs_offline/<name>), and the shared frames
+    are written atomically, so datasets never step on each other."""
+    ucr_dir, dname, setting, bin_path, out, frames_cache, repo = job
+    try:
+        res = evaluate_dataset_clustering(
+            ucr_dir,
+            dname,
+            setting,
+            bin_path,
+            _WORKER["sp"],
+            _WORKER["dm"],
+            out,
+            frames_cache,
+            repo,
+        )
+    except Exception as exc:
+        res = dict(dataset=dname, error=f"{type(exc).__name__}: {exc}")
+    res["dataset"] = dname
+    gc.collect()
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--ucr-dir", default=DEFAULT_UCR_DIR)
@@ -621,6 +661,12 @@ def main():
     ap.add_argument("--blocks", default="base")
     ap.add_argument("--datasets", nargs="*", default=None)
     ap.add_argument("--no-resume", action="store_true")
+    ap.add_argument(
+        "--workers",
+        type=int,
+        default=8,
+        help="datasets clustered in parallel (one process each)",
+    )
     args = ap.parse_args()
 
     os.makedirs(os.path.join(args.out, "per_dataset"), exist_ok=True)
@@ -664,29 +710,33 @@ def main():
                 )
                 continue
 
-        per_ds_rows = []
-        for idx_d, dname in enumerate(datasets, 1):
-            sys.stdout.write(
-                f"\r  [{idx_cfg}/{len(plan)}] {tag:<26} dataset {idx_d:3d}/{len(datasets)} ({dname:<28})"
+        jobs = [
+            (
+                args.ucr_dir,
+                dname,
+                setting,
+                args.bin,
+                args.out,
+                args.frames_cache,
+                args.spartan_repo,
             )
-            sys.stdout.flush()
-            try:
-                res = evaluate_dataset_clustering(
-                    args.ucr_dir,
-                    dname,
-                    setting,
-                    args.bin,
-                    spartan_cls,
-                    dist_mod,
-                    args.out,
-                    args.frames_cache,
-                    args.spartan_repo,
+            for dname in datasets
+        ]
+        done = {}
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=args.workers,
+            initializer=_init_worker,
+            initargs=(args.spartan_repo,),
+        ) as ex:
+            futs = {ex.submit(_eval_one, j): j[1] for j in jobs}
+            for fut in concurrent.futures.as_completed(futs):
+                res = fut.result()
+                done[res["dataset"]] = res
+                sys.stdout.write(
+                    f"\r  [{idx_cfg}/{len(plan)}] {tag:<26} dataset {len(done):3d}/{len(datasets)} ({res['dataset']:<28})"
                 )
-            except Exception as exc:
-                res = dict(dataset=dname, error=f"{type(exc).__name__}: {exc}")
-            res["dataset"] = dname
-            per_ds_rows.append(res)
-            gc.collect()
+                sys.stdout.flush()
+        per_ds_rows = [done[d] for d in datasets]
 
         with open(ds_csv, "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=CSV_COLS_T2, restval="")
