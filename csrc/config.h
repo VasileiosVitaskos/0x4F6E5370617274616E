@@ -30,7 +30,7 @@ typedef struct {
  * @param run Pointer to the runtime I/O options structure to populate.
  * @return void
  */
-void config_defaults(Config* cfg, RunOptions* run);
+void config_defaults(Config *cfg, RunOptions *run);
 
 /**
  * @brief Parses a key-value configuration file and validates all derived
@@ -47,7 +47,23 @@ void config_defaults(Config* cfg, RunOptions* run);
  * @return 0 on success, or -1 on file I/O error, syntax error, unknown key, or
  * domain violation.
  */
-int config_load(const char* path, Config* cfg, RunOptions* run);
+int config_load(const char *path, Config *cfg, RunOptions *run);
+
+/**
+ * @brief The same as config_load, reading the "key = value" lines from a
+ * string instead of a file.
+ *
+ * Exists so that a caller with no settings file (the Python binding) goes
+ * through the very same parser, defaults and validation as the CLI: the
+ * settings text is the contract, and no struct layout has to be copied into
+ * another language.
+ *
+ * @param text Zero-terminated settings text, the format of a settings file.
+ * An empty text means every default.
+ * @return 0 on success, -1 on a syntax error, unknown key or domain
+ * violation (message on stderr).
+ */
+int config_load_text(const char *text, Config *cfg, RunOptions *run);
 
 /**
  * @brief Serializes the active configuration to an output stream as a valid,
@@ -62,6 +78,6 @@ int config_load(const char* path, Config* cfg, RunOptions* run);
  * @param run Pointer to the active runtime I/O options structure.
  * @return void
  */
-void config_dump(FILE* f, const Config* cfg, const RunOptions* run);
+void config_dump(FILE *f, const Config *cfg, const RunOptions *run);
 
 #endif /* CONFIG_H */

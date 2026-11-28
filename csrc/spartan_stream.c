@@ -11,6 +11,9 @@
  * at creation, or nowhere when that is NULL.
  */
 
+// open_memstream (spartan_stream_settings) is POSIX, not C11
+#define _POSIX_C_SOURCE 200809L
+
 #include "spartan_stream.h"
 
 #include <float.h>
@@ -18,6 +21,8 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "config.h"
 
 /* How an epoch is re-based when the angle crosses the threshold.
  *
@@ -477,6 +482,47 @@ SpartanStream *spartan_stream_create(const Config *cfg_in, FILE *log) {
     return NULL;
   }
   return s;
+}
+
+SpartanStream *spartan_stream_open(const char *settings, FILE *log) {
+  Config cfg;
+  RunOptions run;
+  if (config_load_text(settings, &cfg, &run) != 0)
+    return NULL;
+  return spartan_stream_create(&cfg, log);
+}
+
+long spartan_stream_settings(const SpartanStream *s, char *buf, long cap) {
+  // open_memstream: a FILE* that writes into memory it grows itself, so
+  // config_dump, which prints to a FILE*, needs no change and no size guess
+  char *text = NULL;
+  size_t len = 0;
+  FILE *f = open_memstream(&text, &len);
+  if (!f)
+    return -1;
+  RunOptions run;
+  Config unused;
+  config_defaults(&unused, &run); /* only the file keys, which mean nothing
+                                     here: input builtin, words to stdout */
+  config_dump(f, &s->cfg, &run);
+  fprintf(f, "# const MAX_ALPHABET = %d\n", MAX_ALPHABET);
+  fprintf(f, "# const SPARTAN_EPS = %.17g\n", SPARTAN_EPS);
+  fclose(f); /* len is final only after the close */
+  if (buf && cap > 0) {
+    long n = (long)len < cap - 1 ? (long)len : cap - 1;
+    memcpy(buf, text, (size_t)n);
+    buf[n] = '\0';
+  }
+  free(text);
+  return (long)len;
+}
+
+long spartan_stream_sizeof(int which) {
+  if (which == 0)
+    return (long)sizeof(SpartanStep);
+  if (which == 1)
+    return (long)sizeof(SpartanStats);
+  return 0;
 }
 
 /* ---------------- one window ---------------- */
