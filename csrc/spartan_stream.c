@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "stream.h"
 
 /* How an epoch is re-based when the angle crosses the threshold.
  *
@@ -59,29 +60,29 @@
  */
 struct SpartanStream {
   Config cfg; /* a copy: the caller's may be gone */
-  FILE *log;  /* diagnostics, or NULL for silence */
+  FILE* log;  /* diagnostics, or NULL for silence */
 
   /* buffers, sized at creation */
-  double *win;         /* the window in hand, z-normed if set, m */
-  double *xc;          /* the window centred for Oja, m */
-  double *y;           /* projection on the basis that writes, k */
-  double *y_cand;      /* projection on the candidate, k */
-  double *bkpt;        /* cut points, k * MAX_ALPHABET */
-  double *warmup_proj; /* warm-up projections, warmup * k; freed at epoch 0 */
-  double *warm_x;      /* warm-up windows, warmup * m; freed at epoch 0 */
+  double* win;         /* the window in hand, z-normed if set, m */
+  double* xc;          /* the window centred for Oja, m */
+  double* y;           /* projection on the basis that writes, k */
+  double* y_cand;      /* projection on the candidate, k */
+  double* bkpt;        /* cut points, k * MAX_ALPHABET */
+  double* warmup_proj; /* warm-up projections, warmup * k; freed at epoch 0 */
+  double* warm_x;      /* warm-up windows, warmup * m; freed at epoch 0 */
 #ifndef STAGING_A
-  double *win_ring; /* the last ring_w z-normed windows, ring order */
+  double* win_ring; /* the last ring_w z-normed windows, ring order */
   int win_pos;      /* where the next window goes, in [0, ring_w) */
   int win_count;    /* how many are in, saturating at ring_w */
 #endif
-  double *ev;              /* importances of the current split, k */
-  int *bits;               /* bits of the current split, k */
-  int *alphabet_arr;       /* 2^bits, k */
-  double *ev_live;         /* importances of the ring right now, k */
-  double *angles_scratch;  /* k*k Gram + k singular values */
-  double *angles;          /* k principal angles [radians] */
-  double *advance_scratch; /* 2k^2 + k + 2m, for subspace_advance */
-  int *perm;               /* row order from build_dictionary, k */
+  double* ev;              /* importances of the current split, k */
+  int* bits;               /* bits of the current split, k */
+  int* alphabet_arr;       /* 2^bits, k */
+  double* ev_live;         /* importances of the ring right now, k */
+  double* angles_scratch;  /* k*k Gram + k singular values */
+  double* angles;          /* k principal angles [radians] */
+  double* advance_scratch; /* 2k^2 + k + 2m, for subspace_advance */
+  int* perm;               /* row order from build_dictionary, k */
 
   RunningMean my_stats; /* running mean of the windows, Oja's centre */
   double oja_ms;        /* running mean of |xc|^2 / m, raw windows only */
@@ -90,7 +91,7 @@ struct SpartanStream {
   OjaPCA oja_avg;
   OjaPCA oja_frozen;
   OjaPCA oja_cand;
-  const OjaPCA *symbol_basis; /* oja_avg in the warm-up, oja_frozen after */
+  const OjaPCA* symbol_basis; /* oja_avg in the warm-up, oja_frozen after */
   ProjRing ring;
   ProjRing cand_ring;
 
@@ -128,13 +129,18 @@ struct SpartanStream {
   long quiet_until;
   double worst_over;
   int was_below;
+
+  /* frames handed over by spartan_stream_attach, read by spartan_stream_run.
+     The values are the caller's and are not copied */
+  WindowStream reader;
+  int have_reader;
+  double* run_win; /* one window cut from the frames, m; allocated at attach */
 };
 
 /* fprintf to the log, or nothing when there is none. Every line the library
  * prints goes through here, so silence is one NULL away. */
-static void say(FILE *log, const char *fmt, ...) {
-  if (!log)
-    return;
+static void say(FILE* log, const char* fmt, ...) {
+  if (!log) return;
   va_list ap;
   va_start(ap, fmt);
   vfprintf(log, fmt, ap);
@@ -181,9 +187,9 @@ static void say(FILE *log, const char *fmt, ...) {
  *   points of the flipped row move, and they are re-cut by the one function
  *   that makes cut points rather than mirrored by hand.
  */
-static int promote_basis(OjaPCA *frozen, OjaPCA *cand, ProjRing *r,
-                         const int *perm, const int *alphabet, double *bkpt,
-                         double *scratch, int have_prev, long at, FILE *log) {
+static int promote_basis(OjaPCA* frozen, OjaPCA* cand, ProjRing* r,
+                         const int* perm, const int* alphabet, double* bkpt,
+                         double* scratch, int have_prev, long at, FILE* log) {
   int k = cand->k, m = cand->m;
   int in_place = (cand == frozen);
 
@@ -198,13 +204,11 @@ static int promote_basis(OjaPCA *frozen, OjaPCA *cand, ProjRing *r,
     // Parity of a permutation: (k - number of cycles) is even or odd
     int seen[k];
     int cycles = 0;
-    for (int i = 0; i < k; i++)
-      seen[i] = 0;
+    for (int i = 0; i < k; i++) seen[i] = 0;
     for (int i = 0; i < k; i++) {
-      if (seen[i])
-        continue;
+      if (seen[i]) continue;
       cycles++;
-      for (int j = i; !seen[j]; j = perm[j]) // walk the cycle through i
+      for (int j = i; !seen[j]; j = perm[j])  // walk the cycle through i
         seen[j] = 1;
     }
     reflected = (k - cycles) % 2;
@@ -214,11 +218,10 @@ static int promote_basis(OjaPCA *frozen, OjaPCA *cand, ProjRing *r,
 
   if (reflected) {
     int last = k - 1;
-    for (int i = 0; i < m; i++)
-      cand->v[last * m + i] = -cand->v[last * m + i];
+    for (int i = 0; i < m; i++) cand->v[last * m + i] = -cand->v[last * m + i];
     for (int row = 0; row < r->count; row++)
       r->buf[row * k + last] = -r->buf[row * k + last];
-    pring_refresh(r); // the sums went stale with the column
+    pring_refresh(r);  // the sums went stale with the column
     compute_breakpoints(r->buf, r->count, k, alphabet, bkpt);
     say(log, "flip,%ld,%d\n", at, last);
   }
@@ -230,10 +233,10 @@ static int promote_basis(OjaPCA *frozen, OjaPCA *cand, ProjRing *r,
   return 0;
 }
 
-static int build_dictionary(const Config *cfg, double *proj, int n_proj,
-                            const char *why, int *perm, double *ev, int *bits,
-                            int *alphabet, double *bkpt, double *score,
-                            FILE *log) {
+static int build_dictionary(const Config* cfg, double* proj, int n_proj,
+                            const char* why, int* perm, double* ev, int* bits,
+                            int* alphabet, double* bkpt, double* score,
+                            FILE* log) {
   estimate_eigenvalues(proj, n_proj, cfg->k, ev);
 
   for (int i = 0; i < cfg->k; i++) {
@@ -244,9 +247,9 @@ static int build_dictionary(const Config *cfg, double *proj, int n_proj,
     int max_idx = i;
     for (int j = i + 1; j < cfg->k; j++) {
       if (ev[perm[j]] >
-          ev[perm[max_idx]]) { // Indirect selection sort on index array perm
-                               // to rank eigenvalues descending without
-                               // mutating ev yet
+          ev[perm[max_idx]]) {  // Indirect selection sort on index array perm
+                                // to rank eigenvalues descending without
+                                // mutating ev yet
         max_idx = j;
       }
     }
@@ -278,8 +281,8 @@ static int build_dictionary(const Config *cfg, double *proj, int n_proj,
       for (int i = 0; i < cfg->k; i++) {
         tmp_row[i] =
             proj[r * cfg->k +
-                 perm[i]]; // Gather column perm[i] into slot i via temporary
-                           // row buffer to avoid overwriting unvisited columns
+                 perm[i]];  // Gather column perm[i] into slot i via temporary
+                            // row buffer to avoid overwriting unvisited columns
       }
       for (int i = 0; i < cfg->k; i++) {
         proj[r * cfg->k + i] = tmp_row[i];
@@ -294,8 +297,7 @@ static int build_dictionary(const Config *cfg, double *proj, int n_proj,
                    &local_score) != 0) {
     return -1;
   }
-  if (score)
-    *score = local_score;
+  if (score) *score = local_score;
   // Step 3: clamp to what digitize can represent, and note the widest
   // alphabet, since that is the one that needs the most rows to resolve
   int max_a = 0;
@@ -323,20 +325,17 @@ static int build_dictionary(const Config *cfg, double *proj, int n_proj,
   compute_breakpoints(proj, n_proj, cfg->k, alphabet, bkpt);
   // Step 6: one log line, so both paths report identically
   say(log, "ev       =");
-  for (int j = 0; j < cfg->k; j++)
-    say(log, " %.4f", ev[j]);
+  for (int j = 0; j < cfg->k; j++) say(log, " %.4f", ev[j]);
   say(log, "\nbits     =");
-  for (int j = 0; j < cfg->k; j++)
-    say(log, " %d", bits[j]);
+  for (int j = 0; j < cfg->k; j++) say(log, " %d", bits[j]);
   say(log, "\nalphabet =");
-  for (int j = 0; j < cfg->k; j++)
-    say(log, " %d", alphabet[j]);
+  for (int j = 0; j < cfg->k; j++) say(log, " %d", alphabet[j]);
   say(log, "\nscore    = %.6f\n", local_score);
   return 0;
 }
 
 /* Fills step->epoch: the record main.c used to write on the spot. */
-static void opened(SpartanStep *step, long number, long first, int type,
+static void opened(SpartanStep* step, long number, long first, int type,
                    double theta, double stale, double score) {
   step->opened_epoch = 1;
   step->epoch.number = number;
@@ -349,9 +348,8 @@ static void opened(SpartanStep *step, long number, long first, int type,
 
 /* ---------------- creating and freeing ---------------- */
 
-void spartan_stream_free(SpartanStream *s) {
-  if (!s)
-    return;
+void spartan_stream_free(SpartanStream* s) {
+  if (!s) return;
   free(s->win);
   free(s->xc);
   free(s->y);
@@ -377,20 +375,22 @@ void spartan_stream_free(SpartanStream *s) {
   rmean_free(&s->my_stats);
   pring_free(&s->ring);
   pring_free(&s->cand_ring);
+  if (s->have_reader) stream_free(&s->reader);
+  free(s->run_win);
   free(s);
 }
 
-SpartanStream *spartan_stream_create(const Config *cfg_in, FILE *log) {
+SpartanStream* spartan_stream_create(const Config* cfg_in, FILE* log) {
   // calloc: every pointer starts NULL and every counter 0, so a failure half
   // way can hand the whole struct to spartan_stream_free safely
-  SpartanStream *s = calloc(1, sizeof(*s));
+  SpartanStream* s = calloc(1, sizeof(*s));
   if (!s) {
     say(log, "Error: Memory allocation failed\n");
     return NULL;
   }
   s->cfg = *cfg_in;
   s->log = log;
-  const Config *cfg = &s->cfg;
+  const Config* cfg = &s->cfg;
 
   s->symbol_basis = &s->oja_avg;
 #ifdef STAGING_A
@@ -419,17 +419,17 @@ SpartanStream *spartan_stream_create(const Config *cfg_in, FILE *log) {
   s->bits = calloc((size_t)cfg->k, sizeof(int));
   s->angles_scratch = calloc(
       (size_t)cfg->k * (size_t)(cfg->k + 1),
-      sizeof(double)); // Pre-allocate k*k cross-Gram matrix plus k singular
-                       // values in one contiguous block for subspace_angles
+      sizeof(double));  // Pre-allocate k*k cross-Gram matrix plus k singular
+                        // values in one contiguous block for subspace_angles
   s->angles = calloc((size_t)cfg->k, sizeof(double));
   s->perm = calloc((size_t)cfg->k, sizeof(int));
   s->alphabet_arr = calloc((size_t)cfg->k, sizeof(int));
   s->ev_live = calloc((size_t)cfg->k, sizeof(double));
   s->advance_scratch =
       calloc((size_t)(2 * cfg->k * cfg->k + cfg->k + 2 * cfg->m),
-             sizeof(double)); // Overlap table, accumulated Jacobi rotations
-                              // and cosines, plus one principal direction and
-                              // its partner, for subspace_advance
+             sizeof(double));  // Overlap table, accumulated Jacobi rotations
+                               // and cosines, plus one principal direction and
+                               // its partner, for subspace_advance
 
   if (!s->win || !s->xc || !s->y || !s->y_cand || !s->bkpt || !s->warmup_proj ||
       !s->warm_x || !s->ev || !s->bits || !s->ev_live || !s->alphabet_arr ||
@@ -447,8 +447,9 @@ SpartanStream *spartan_stream_create(const Config *cfg_in, FILE *log) {
   }
 
   if (oja_init(&s->oja_live, cfg->k, cfg->m) != 0) {
-    say(log, "Error: oja_init failed, components must not exceed "
-             "channels * window\n");
+    say(log,
+        "Error: oja_init failed, components must not exceed "
+        "channels * window\n");
     spartan_stream_free(s);
     return NULL;
   }
@@ -484,22 +485,20 @@ SpartanStream *spartan_stream_create(const Config *cfg_in, FILE *log) {
   return s;
 }
 
-SpartanStream *spartan_stream_open(const char *settings, FILE *log) {
+SpartanStream* spartan_stream_open(const char* settings, FILE* log) {
   Config cfg;
   RunOptions run;
-  if (config_load_text(settings, &cfg, &run) != 0)
-    return NULL;
+  if (config_load_text(settings, &cfg, &run) != 0) return NULL;
   return spartan_stream_create(&cfg, log);
 }
 
-long spartan_stream_settings(const SpartanStream *s, char *buf, long cap) {
+long spartan_stream_settings(const SpartanStream* s, char* buf, long cap) {
   // open_memstream: a FILE* that writes into memory it grows itself, so
   // config_dump, which prints to a FILE*, needs no change and no size guess
-  char *text = NULL;
+  char* text = NULL;
   size_t len = 0;
-  FILE *f = open_memstream(&text, &len);
-  if (!f)
-    return -1;
+  FILE* f = open_memstream(&text, &len);
+  if (!f) return -1;
   RunOptions run;
   Config unused;
   config_defaults(&unused, &run); /* only the file keys, which mean nothing
@@ -518,25 +517,23 @@ long spartan_stream_settings(const SpartanStream *s, char *buf, long cap) {
 }
 
 long spartan_stream_sizeof(int which) {
-  if (which == 0)
-    return (long)sizeof(SpartanStep);
-  if (which == 1)
-    return (long)sizeof(SpartanStats);
+  if (which == 0) return (long)sizeof(SpartanStep);
+  if (which == 1) return (long)sizeof(SpartanStats);
   return 0;
 }
 
 /* ---------------- one window ---------------- */
 
-int spartan_stream_push(SpartanStream *s, const double *window, int *word,
-                        SpartanStep *step) {
-  const Config *cfg = &s->cfg;
-  FILE *log = s->log;
+int spartan_stream_push(SpartanStream* s, const double* window, int* word,
+                        double* resid, SpartanStep* step) {
+  const Config* cfg = &s->cfg;
+  FILE* log = s->log;
   step->wrote_word = 0;
   step->opened_epoch = 0;
 
   memcpy(s->win, window, (size_t)cfg->m * sizeof(double));
-  double *win = s->win;
-  double *xc = s->xc;
+  double* win = s->win;
+  double* xc = s->xc;
   s->n_seen++;
 
   // Channel-wise z-score normalization. Off: the raw window goes on,
@@ -544,9 +541,9 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
   if (cfg->window_znorm) {
     for (int c = 0; c < cfg->d; c++) {
       znorm_row(&win[c * cfg->m_time],
-                cfg->m_time); // Normalize each contiguous m_time channel
-                              // slice independently inside the Mode-1
-                              // unfolded window
+                cfg->m_time);  // Normalize each contiguous m_time channel
+                               // slice independently inside the Mode-1
+                               // unfolded window
     }
   }
 
@@ -573,10 +570,8 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
     if (s->oja_ms > SPARTAN_EPS) {
       double sc = 1.0 / sqrt(s->oja_ms);
       double cap = 2.0 * sqrt((double)cfg->m);
-      if (sc * sqrt(sq) > cap)
-        sc = cap / sqrt(sq);
-      for (int i = 0; i < cfg->m; i++)
-        xc[i] *= sc;
+      if (sc * sqrt(sq) > cap) sc = cap / sqrt(sq);
+      for (int i = 0; i < cfg->m; i++) xc[i] *= sc;
     }
   }
 
@@ -595,10 +590,8 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
   if (s->n_seen % cfg->gs_period == 0) {
     double d_err, l_err;
     oja_orthonormality_error(&s->oja_live, &d_err, &l_err);
-    if (d_err > s->worst_dot_seen)
-      s->worst_dot_seen = d_err;
-    if (l_err > s->worst_len_seen)
-      s->worst_len_seen = l_err;
+    if (d_err > s->worst_dot_seen) s->worst_dot_seen = d_err;
+    if (l_err > s->worst_len_seen) s->worst_len_seen = l_err;
 
     /* The guarantee is stated about the basis that WRITES, and that is now
        the smoothed one, so its drift is the number with meaning. The raw
@@ -606,10 +599,8 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
      */
     double da_err, la_err;
     oja_orthonormality_error(&s->oja_avg, &da_err, &la_err);
-    if (da_err > s->worst_dot_avg)
-      s->worst_dot_avg = da_err;
-    if (la_err > s->worst_len_avg)
-      s->worst_len_avg = la_err;
+    if (da_err > s->worst_dot_avg) s->worst_dot_avg = da_err;
+    if (la_err > s->worst_len_avg) s->worst_len_avg = la_err;
 
     gram_schmidt(&s->oja_live);
     /* The average of unit vectors is not a unit vector and the average of
@@ -651,8 +642,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
                 (1.0 - RATE_BLEND) * s->theta_rate + RATE_BLEND * sample;
           }
 
-          if (s->theta_rate > s->worst_rate)
-            s->worst_rate = s->theta_rate;
+          if (s->theta_rate > s->worst_rate) s->worst_rate = s->theta_rate;
         }
         s->theta_prev = theta_max;
         s->theta_prev_at = s->n_seen;
@@ -713,8 +703,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
           if (cfg->freeze_ahead > 0.0 && theta_max > SPARTAN_EPS) {
             f = (theta_max + cfg->freeze_ahead * cfg->theta_threshold) /
                 theta_max;
-            if (f > FREEZE_AHEAD_MAX)
-              f = FREEZE_AHEAD_MAX;
+            if (f > FREEZE_AHEAD_MAX) f = FREEZE_AHEAD_MAX;
           }
           if (f > 1.0) {
             cand_rc = subspace_advance(&s->oja_frozen, &s->oja_avg, f,
@@ -745,8 +734,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
         if (theta_max > cfg->theta_threshold) {
           if (s->was_below) {
             double over = theta_max - cfg->theta_threshold;
-            if (over > s->worst_over)
-              s->worst_over = over;
+            if (over > s->worst_over) s->worst_over = over;
           }
           s->was_below = 0;
 
@@ -768,8 +756,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
             // on their projections: the same operation as the warm-up.
             // warm_pca centres by the ring's own mean internally; the
             // projections below are of the windows as stored, uncentred
-            if (oja_copy_from(&s->oja_cand, &s->oja_avg) != 0)
-              return -1;
+            if (oja_copy_from(&s->oja_cand, &s->oja_avg) != 0) return -1;
             int pr = warm_pca(s->win_ring, s->win_count, cfg->m, &s->oja_cand);
             say(log, "rebase_pca,%ld,%d\n", s->n_seen - 1, pr);
             pring_reset(&s->cand_ring);
@@ -783,11 +770,12 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
                                  "rebasis", s->perm, s->ev, s->bits,
                                  s->alphabet_arr, s->bkpt, &new_score,
                                  log) !=
-                0) // Pass flat ring buffer directly, column variance and
-                   // quantiles are invariant to circular row order
+                0)  // Pass flat ring buffer directly, column variance and
+                    // quantiles are invariant to circular row order
             {
-              say(log, "Error: could not build candidate dictionary "
-                       "at re-basing\n");
+              say(log,
+                  "Error: could not build candidate dictionary "
+                  "at re-basing\n");
               return -1;
             }
             /* How far the incoming basis already is from the data on the
@@ -817,8 +805,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
                   stale_rc, s->n_seen - 1);
               staleness = 0.0;
             }
-            if (staleness > s->worst_stale)
-              s->worst_stale = staleness;
+            if (staleness > s->worst_stale) s->worst_stale = staleness;
             /* Reorder, keep the orientation against the outgoing
                basis, promote. cand_ring is what the cut points came
                from, so a flip negates its column too. */
@@ -852,8 +839,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
 
             if (s->late_since >= 0) {
               long late = s->n_seen - s->late_since;
-              if (late > s->worst_late)
-                s->worst_late = late;
+              if (late > s->worst_late) s->worst_late = late;
             }
             s->late_since = -1;
 
@@ -867,8 +853,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
           s->late_since = -1;
         }
         say(log, "angle,%ld,%.9f", s->n_seen - 1, theta_max);
-        for (int j = 0; j < cfg->k; j++)
-          say(log, ",%.9f", s->angles[j]);
+        for (int j = 0; j < cfg->k; j++) say(log, ",%.9f", s->angles[j]);
 #ifdef STAGING_A
         say(log, ",%.9f,%.9f", theta_noise, s->theta_rate);
 #else
@@ -899,8 +884,7 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
   memcpy(&s->win_ring[(size_t)s->win_pos * cfg->m], win,
          (size_t)cfg->m * sizeof(double));
   s->win_pos = (s->win_pos + 1) % cfg->ring_w;
-  if (s->win_count < cfg->ring_w)
-    s->win_count++;
+  if (s->win_count < cfg->ring_w) s->win_count++;
 #endif
   // Project the z-normed window, nothing subtracted, onto the epoch's basis
   project(s->symbol_basis, win, s->y);
@@ -923,8 +907,8 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
   if (!s->have_bkpt) {
     for (int j = 0; j < cfg->k; j++) {
       s->warmup_proj[s->warm_count * cfg->k + j] =
-          s->y[j]; // Append k-dimensional projection into row warm_count of
-                   // flat warmup matrix
+          s->y[j];  // Append k-dimensional projection into row warm_count of
+                    // flat warmup matrix
     }
     // Keep the window itself: the epoch-0 basis is computed from these,
     // not from Oja's estimate
@@ -996,11 +980,17 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
 
   // Quantization: convert subspace coordinates into discrete symbols
   digitize(s->y, s->bkpt, cfg->k, s->alphabet_arr, word);
+  // The part of the window the word leaves out, from the same projection:
+  //   r = sqrt(|win|^2 - |y|^2)   [units of the window]
+  if (resid) {
+    double dd = dot_product(win, win, (size_t)cfg->m) -
+                dot_product(s->y, s->y, (size_t)cfg->k);
+    *resid = sqrt(dd > 0.0 ? dd : 0.0);
+  }
   s->n_words++;
   step->wrote_word = 1;
 
-  if (s->n_seen % cfg->ring_w == 0)
-    pring_refresh(&s->ring);
+  if (s->n_seen % cfg->ring_w == 0) pring_refresh(&s->ring);
 
   if (s->ring.count == s->ring.cap) {
     pring_importances(&s->ring, s->ev_live);
@@ -1046,12 +1036,70 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
   return 0;
 }
 
+/* ---------------- a whole array of frames ---------------- */
+
+int spartan_stream_attach(SpartanStream* s, const double* frames,
+                          long n_values) {
+  const Config* cfg = &s->cfg;
+  if (s->have_reader) {
+    stream_free(&s->reader);
+    s->have_reader = 0;
+  }
+  if (!s->run_win) {
+    s->run_win = calloc((size_t)cfg->m, sizeof(double));
+    if (!s->run_win) {
+      say(s->log, "Error: Memory allocation failed\n");
+      return -1;
+    }
+  }
+  // The same reader the CLI uses for a file, fed from memory instead, so
+  // the windows are cut exactly as the CLI cuts them
+  if (stream_init_array(&s->reader, frames, n_values, cfg->d, cfg->m_time,
+                        cfg->stride) != 0) {
+    say(s->log, "Error: %ld values cannot be read as frames of %d channels\n",
+        n_values, cfg->d);
+    return -1;
+  }
+  s->have_reader = 1;
+  return 0;
+}
+
+long spartan_stream_run(SpartanStream* s, int* words, double* resid,
+                        long* window, long cap, SpartanStep* step, int* done) {
+  const Config* cfg = &s->cfg;
+  long n = 0;
+  *done = 0;
+  step->wrote_word = 0;
+  step->opened_epoch = 0;
+  if (!s->have_reader) {
+    say(s->log, "Error: spartan_stream_run with no frames attached\n");
+    return -1;
+  }
+  while (n < cap) {
+    if (!stream_next(&s->reader, s->run_win)) {
+      *done = 1;
+      break;
+    }
+    if (spartan_stream_push(s, s->run_win, &words[(size_t)n * cfg->k],
+                            resid ? &resid[n] : NULL, step) != 0)
+      return -1;
+    if (step->wrote_word) {
+      window[n] = s->n_seen - 1;
+      n++;
+    }
+    // Back to the caller while this epoch's dictionary and basis are the
+    // current ones: the next window could already be written by them
+    if (step->opened_epoch) break;
+  }
+  return n;
+}
+
 /* ---------------- reading the state ---------------- */
 
-const Config *spartan_stream_config(const SpartanStream *s) { return &s->cfg; }
+const Config* spartan_stream_config(const SpartanStream* s) { return &s->cfg; }
 
-void spartan_stream_dictionary(const SpartanStream *s, double *ev, int *bits,
-                               int *alphabet, double *bkpt) {
+void spartan_stream_dictionary(const SpartanStream* s, double* ev, int* bits,
+                               int* alphabet, double* bkpt) {
   int k = s->cfg.k;
   memcpy(ev, s->ev, (size_t)k * sizeof(double));
   memcpy(bits, s->bits, (size_t)k * sizeof(int));
@@ -1059,12 +1107,12 @@ void spartan_stream_dictionary(const SpartanStream *s, double *ev, int *bits,
   memcpy(bkpt, s->bkpt, (size_t)k * MAX_ALPHABET * sizeof(double));
 }
 
-void spartan_stream_basis(const SpartanStream *s, double *v) {
+void spartan_stream_basis(const SpartanStream* s, double* v) {
   memcpy(v, s->oja_frozen.v,
          (size_t)s->oja_frozen.k * (size_t)s->oja_frozen.m * sizeof(double));
 }
 
-void spartan_stream_stats(const SpartanStream *s, SpartanStats *out) {
+void spartan_stream_stats(const SpartanStream* s, SpartanStats* out) {
   out->n_seen = s->n_seen;
   out->n_words = s->n_words;
   out->n_epochs = s->n_epochs;

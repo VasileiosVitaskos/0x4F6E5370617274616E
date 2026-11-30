@@ -11,9 +11,9 @@ SPARTAN_REPO = ~/dev/SPARTAN-main
 
 # Everything except main.c, so a unit test can link the same code without
 # dragging in a second main()
-LIBSRC = csrc/spartan.c csrc/spartan_stream.c csrc/stream.c csrc/config.c
+LIBSRC = csrc/spartan.c csrc/spartan_stream.c csrc/spartan_query.c csrc/stream.c csrc/config.c
 SRC    = $(LIBSRC) csrc/main.c
-HDR    = csrc/spartan.h csrc/spartan_stream.h csrc/stream.h csrc/config.h
+HDR    = csrc/spartan.h csrc/spartan_stream.h csrc/spartan_query.h csrc/stream.h csrc/config.h
 
 BIN = build
 
@@ -22,15 +22,12 @@ BIN = build
 # out_dir and words are READ from the cfg, so this file never carries a copy
 # of where a run writes
 CFG     = tests/tsb/cfg/tsb_drift.cfg
-NAME    = $(basename $(notdir $(CFG)))
 OUT_DIR = $(shell sed -n 's/^[[:space:]]*out_dir[[:space:]]*=[[:space:]]*//p' $(CFG))
-WORDS   = $(shell sed -n 's/^[[:space:]]*words[[:space:]]*=[[:space:]]*//p' $(CFG))
-GOLD    = $(dir $(patsubst %/,%,$(dir $(CFG))))expected/$(NAME)
 
 # When the C stops, its reason is in the log the target writes, so the
 # targets print the end of that log instead of failing silently
-# The summary lines worth guarding. Defined ONCE and used by run, check and
-# golden. "time" is deliberately absent: it changes every run
+# The summary lines run prints. "time" is deliberately absent: it changes
+# every run
 KEEP = '^(ev|bits|alphabet|score|windows|drift|noise|rate|overshoot|epochs|late|staleness)'
 
 all: $(BIN)/spartan_toy
@@ -120,31 +117,11 @@ sweep: $(BIN)/spartan_toy
 sweep-plan: $(BIN)/spartan_toy
 	$(PYTHON) tools/sweep.py --bin ./$(BIN)/spartan_toy --spartan-repo $(SPARTAN_REPO) --dry-run
 
-# Regression: the sanitized build on CFG against the golden words and
-# summary in tests/<set>/expected/<name>/. Says nothing about whether the
-# output is right, only that a change did not alter it
-check: $(BIN)/spartan_toy_dbg
-	@mkdir -p $(OUT_DIR)
-	@./$(BIN)/spartan_toy_dbg $(CFG) 2> $(OUT_DIR)/check.log \
-	    || { tail -n 5 $(OUT_DIR)/check.log; exit 1; }
-	@grep -E $(KEEP) $(OUT_DIR)/check.log > $(OUT_DIR)/summary.txt
-	@diff $(GOLD)/words.csv   $(WORDS)                && echo "words    OK"
-	@diff $(GOLD)/summary.txt $(OUT_DIR)/summary.txt  && echo "summary  OK"
-
 # Attack test for window_znorm = false: words, epochs and splits must be
 # identical for x and a*x + b, in both designs
 affine: $(BIN)/spartan_toy $(BIN)/spartan_A
 	$(PYTHON) tools/check_affine.py --bin ./$(BIN)/spartan_toy
 	$(PYTHON) tools/check_affine.py --bin ./$(BIN)/spartan_A
-
-golden: $(BIN)/spartan_toy_dbg
-	@mkdir -p $(GOLD) $(OUT_DIR)
-	@./$(BIN)/spartan_toy_dbg $(CFG) 2> $(OUT_DIR)/golden.log \
-	    || { tail -n 5 $(OUT_DIR)/golden.log; exit 1; }
-	@cp $(WORDS) $(GOLD)/words.csv
-	@grep -E $(KEEP) $(OUT_DIR)/golden.log > $(GOLD)/summary.txt
-	@echo "golden updated in $(GOLD), read it before you commit it:"
-	@cat $(GOLD)/summary.txt
 
 # Everything a run writes, both designs, against the photograph taken before
 # the library refactor. record is done ONCE and refuses to overwrite
@@ -161,4 +138,4 @@ clean:
 	rm -rf $(BIN)
 	rm -rf tests/*/out
 
-.PHONY: all A debug A-debug lib golden-record golden-check unit data run compare truth sweep sweep-plan check affine golden clean
+.PHONY: all A debug A-debug lib golden-record golden-check unit data run compare truth sweep sweep-plan affine clean

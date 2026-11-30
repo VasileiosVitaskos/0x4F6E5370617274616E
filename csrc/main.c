@@ -36,42 +36,39 @@ static double now_seconds(void) {
 
 // Open a destination file, or hand back stdout for "-"; the flag tells the
 // caller whether it owns the handle and must close it
-static FILE *open_sink(const char *path, int *owned) {
+static FILE* open_sink(const char* path, int* owned) {
   *owned = 0;
-  if (strcmp(path, "-") == 0)
-    return stdout;
-  FILE *f = fopen(path, "w");
-  if (f)
-    *owned = 1;
+  if (strcmp(path, "-") == 0) return stdout;
+  FILE* f = fopen(path, "w");
+  if (f) *owned = 1;
   return f;
 }
 
 // Persist the frozen dictionary as data; an analysis script needs exactly this
 // to recompute distances without re-running the C
-static int write_dictionary(const char *path, const Config *cfg,
-                            const double *ev, const int *bits,
-                            const int *alphabet, const double *bkpt) {
-  FILE *f = fopen(path, "w");
+static int write_dictionary(const char* path, const Config* cfg,
+                            const double* ev, const int* bits,
+                            const int* alphabet, const double* bkpt) {
+  FILE* f = fopen(path, "w");
   if (!f) {
     fprintf(stderr, "Error: Cannot write dictionary to '%s'\n", path);
     return -1;
   }
 
   fprintf(f, "pos,alphabet,bits,ev");
-  for (int b = 0; b < MAX_ALPHABET; b++)
-    fprintf(f, ",bkpt%d", b);
+  for (int b = 0; b < MAX_ALPHABET; b++) fprintf(f, ",bkpt%d", b);
   fprintf(f, "\n");
 
   for (int j = 0; j < cfg->k; j++) {
     fprintf(f, "%d,%d,%d,%.17g", j, alphabet[j], bits[j], ev[j]);
     for (int b = 0; b < MAX_ALPHABET; b++) {
       double v =
-          bkpt[j * MAX_ALPHABET + b]; // Index flat breakpoint table using
-                                      // fixed MAX_ALPHABET row stride
+          bkpt[j * MAX_ALPHABET + b];  // Index flat breakpoint table using
+                                       // fixed MAX_ALPHABET row stride
       if (b >= alphabet[j])
-        fprintf(f, ","); // slot unused at this position
+        fprintf(f, ",");  // slot unused at this position
       else if (v == DBL_MAX)
-        fprintf(f, ",inf"); // the wall the symbol search always stops at
+        fprintf(f, ",inf");  // the wall the symbol search always stops at
       else
         fprintf(f, ",%.17g", v);
     }
@@ -82,7 +79,7 @@ static int write_dictionary(const char *path, const Config *cfg,
   return 0;
 }
 
-static int epoch_path(char *buf, size_t cap, const char *dir, const char *what,
+static int epoch_path(char* buf, size_t cap, const char* dir, const char* what,
                       long n) {
   int len = snprintf(buf, cap, "%s/%s_%ld.csv", dir, what, n);
   if (len < 0 || (size_t)len >= cap) {
@@ -97,8 +94,8 @@ static int epoch_path(char *buf, size_t cap, const char *dir, const char *what,
  * v holds k rows of m, row j at v[j*m] (spartan_stream_basis fills it).
  * Returns 0 on success, -1 if the file could not be opened.
  */
-static int write_basis(const char *path, const double *v, int k, int m) {
-  FILE *f = fopen(path, "w");
+static int write_basis(const char* path, const double* v, int k, int m) {
+  FILE* f = fopen(path, "w");
   if (!f) {
     fprintf(stderr, "Error: Cannot write basis to '%s'\n", path);
     return -1;
@@ -135,12 +132,11 @@ static int write_basis(const char *path, const double *v, int k, int m) {
  *
  * Returns 0, or -1 if a file could not be written.
  */
-static int record_epoch(const RunOptions *run, FILE *epochs_f,
-                        const Config *cfg, const SpartanEpoch *ep,
-                        const double *ev, const int *bits, const int *alphabet,
-                        const double *bkpt, const double *basis) {
-  if (!run->out_dir[0])
-    return 0;
+static int record_epoch(const RunOptions* run, FILE* epochs_f,
+                        const Config* cfg, const SpartanEpoch* ep,
+                        const double* ev, const int* bits, const int* alphabet,
+                        const double* bkpt, const double* basis) {
+  if (!run->out_dir[0]) return 0;
   char path[512];
   if (epoch_path(path, sizeof(path), run->out_dir, "dict", ep->number) != 0 ||
       write_dictionary(path, cfg, ev, bits, alphabet, bkpt) != 0)
@@ -153,7 +149,7 @@ static int record_epoch(const RunOptions *run, FILE *epochs_f,
   return 0;
 }
 
-int main(int argc, char *argv[]) {
+int main(int argc, char* argv[]) {
   Config cfg;
   RunOptions run;
 
@@ -162,8 +158,7 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "Usage: %s settings-file\n", argv[0]);
     return EXIT_FAILURE;
   }
-  if (config_load(argv[1], &cfg, &run) != 0)
-    return EXIT_FAILURE;
+  if (config_load(argv[1], &cfg, &run) != 0) return EXIT_FAILURE;
   if (strcmp(run.input, "builtin") == 0) {
     // "builtin" is what config_defaults leaves when the file has no input
     fprintf(stderr, "Error: '%s' has no 'input = <data file>' line\n", argv[1]);
@@ -176,16 +171,16 @@ int main(int argc, char *argv[]) {
 
   // Default exit code and safe initialization of pointers and state
   int rc = EXIT_FAILURE;
-  SpartanStream *sp = NULL;
-  double *win = NULL;   /* the window stream_next hands out, m */
-  int *word = NULL;     /* the word of that window, k */
-  double *ev = NULL;    /* an epoch's dictionary, read back to write it */
-  int *bits = NULL;     /*   k */
-  int *alphabet = NULL; /*   k */
-  double *bkpt = NULL;  /*   k * MAX_ALPHABET */
-  double *basis = NULL; /* an epoch's basis, k * m */
-  FILE *out = NULL;
-  FILE *epochs_f = NULL;
+  SpartanStream* sp = NULL;
+  double* win = NULL;   /* the window stream_next hands out, m */
+  int* word = NULL;     /* the word of that window, k */
+  double* ev = NULL;    /* an epoch's dictionary, read back to write it */
+  int* bits = NULL;     /*   k */
+  int* alphabet = NULL; /*   k */
+  double* bkpt = NULL;  /*   k * MAX_ALPHABET */
+  double* basis = NULL; /* an epoch's basis, k * m */
+  FILE* out = NULL;
+  FILE* epochs_f = NULL;
   int out_owned = 0;
   WindowStream stream = {0};
   long n_win = 0; /* windows read so far */
@@ -206,8 +201,7 @@ int main(int argc, char *argv[]) {
 
   // The algorithm, with its diagnostics on stderr as before
   sp = spartan_stream_create(&cfg, stderr);
-  if (!sp)
-    goto cleanup;
+  if (!sp) goto cleanup;
 
   // The input stream
   if (stream_init_file(&stream, run.input, cfg.d, cfg.m_time, cfg.stride) !=
@@ -224,9 +218,8 @@ int main(int argc, char *argv[]) {
   }
 
   fprintf(out, "window");
-  for (int j = 0; j < cfg.k; j++)
-    fprintf(out, ",sym%d", j);
-  fprintf(out, "\n");
+  for (int j = 0; j < cfg.k; j++) fprintf(out, ",sym%d", j);
+  fprintf(out, ",r\n");
   // The epoch index, one line per epoch. Opened with "w" so every run starts
   // a clean file
   if (run.out_dir[0]) {
@@ -251,7 +244,7 @@ int main(int argc, char *argv[]) {
     // default exists outside the C. The two compile-time constants they
     // need go in as comments, which keeps the file valid as a settings file
     len = snprintf(idx_path, sizeof(idx_path), "%s/settings.cfg", run.out_dir);
-    FILE *sf = (len < 0 || (size_t)len >= sizeof(idx_path))
+    FILE* sf = (len < 0 || (size_t)len >= sizeof(idx_path))
                    ? NULL
                    : fopen(idx_path, "w");
     if (!sf) {
@@ -269,12 +262,12 @@ int main(int argc, char *argv[]) {
     double t0 = now_seconds();
     int got = stream_next(&stream, win);
     t_io += now_seconds() - t0;
-    if (!got)
-      break;
+    if (!got) break;
 
     t0 = now_seconds();
     SpartanStep step;
-    if (spartan_stream_push(sp, win, word, &step) != 0) {
+    double r = 0.0;
+    if (spartan_stream_push(sp, win, word, &r, &step) != 0) {
       t_algo += now_seconds() - t0;
       goto cleanup;
     }
@@ -305,7 +298,7 @@ int main(int argc, char *argv[]) {
           fprintf(out, ",%d", word[j]);
         }
       }
-      fprintf(out, "\n");
+      fprintf(out, ",%.17g\n", r);
     }
     t_algo += now_seconds() - t0;
   }
@@ -372,10 +365,8 @@ int main(int argc, char *argv[]) {
   rc = EXIT_SUCCESS;
 
 cleanup:
-  if (out && out_owned)
-    fclose(out);
-  if (epochs_f)
-    fclose(epochs_f);
+  if (out && out_owned) fclose(out);
+  if (epochs_f) fclose(epochs_f);
   free(win);
   free(word);
   free(ev);

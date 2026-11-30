@@ -176,19 +176,24 @@ def input_path(spec, create):
 
 def run_case(name, build, inp, channels, extra):
     """Runs the C on one case in its scratch folder. Returns (folder, the
-    C's log) or raises with the C's own last lines."""
+    C's log) or raises with the C's own last lines. The C runs from the repo
+    root with paths relative to it, so the settings and the log it writes
+    are the same on every machine."""
     run_dir = os.path.join(RUN, case_id(name, build))
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir)
     cfg = os.path.join(run_dir, "run.cfg")
+    rel = lambda path: os.path.relpath(path, ROOT)
     with open(cfg, "w") as f:
-        f.write("input = %s\n" % inp)
+        f.write("input = %s\n" % rel(inp))
         f.write("channels = %d\n" % channels)
         for k, v in extra.items():
             f.write("%s = %s\n" % (k, v))
-        f.write("out_dir = %s\n" % run_dir)
-        f.write("words = %s\n" % os.path.join(run_dir, "words.csv"))
-    p = subprocess.run([BINS[build], cfg], capture_output=True, text=True)
+        f.write("out_dir = %s\n" % rel(run_dir))
+        f.write("words = %s\n" % rel(os.path.join(run_dir, "words.csv")))
+    p = subprocess.run(
+        [BINS[build], rel(cfg)], capture_output=True, text=True, cwd=ROOT
+    )
     if p.returncode != 0:
         tail = "\n".join(p.stderr.strip().splitlines()[-5:])
         raise RuntimeError("C exit %d:\n%s" % (p.returncode, tail))
