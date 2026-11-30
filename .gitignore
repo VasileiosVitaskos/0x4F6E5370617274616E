@@ -15,3 +15,7 @@ tests/golden/_run/
 # sweep results
 out/
 .venv/
+build/lib.*/
+build/temp.*/
+*.egg-info/
+.venv/
