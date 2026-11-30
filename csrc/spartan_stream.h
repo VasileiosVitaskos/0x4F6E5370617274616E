@@ -66,7 +66,7 @@ typedef struct {
  * the library existed, or NULL for silence.
  * @return The stream, or NULL on a failed allocation (message on log).
  */
-SpartanStream *spartan_stream_create(const Config *cfg, FILE *log);
+SpartanStream* spartan_stream_create(const Config* cfg, FILE* log);
 
 /**
  * @brief Allocates a stream from settings TEXT, the format of a settings
@@ -83,7 +83,7 @@ SpartanStream *spartan_stream_create(const Config *cfg, FILE *log);
  * @return The stream, or NULL if the settings were refused or an allocation
  * failed.
  */
-SpartanStream *spartan_stream_open(const char *settings, FILE *log);
+SpartanStream* spartan_stream_open(const char* settings, FILE* log);
 
 /**
  * @brief The settings in force as text, every default resolved: the same
@@ -95,7 +95,7 @@ SpartanStream *spartan_stream_open(const char *settings, FILE *log);
  * -1 on failure. A return >= cap means buf was too small and holds a
  * truncated copy: call again with a buffer of return + 1.
  */
-long spartan_stream_settings(const SpartanStream *s, char *buf, long cap);
+long spartan_stream_settings(const SpartanStream* s, char* buf, long cap);
 
 /**
  * @brief sizeof(SpartanStep) for which = 0, sizeof(SpartanStats) for which
@@ -110,7 +110,7 @@ long spartan_stream_sizeof(int which);
 /**
  * @brief Frees everything the stream allocated. NULL is allowed.
  */
-void spartan_stream_free(SpartanStream *s);
+void spartan_stream_free(SpartanStream* s);
 
 /**
  * @brief Feeds one window: z-norm (if set), Oja, angle test, epochs, word.
@@ -119,6 +119,9 @@ void spartan_stream_free(SpartanStream *s);
  * @param window d * m_time numbers, Mode-1 unfolded (the layout stream_next
  * writes). Read only: the library works on its own copy.
  * @param word k ints, filled only when step->wrote_word is 1.
+ * @param resid The word's residual, sqrt(|z|^2 - |y|^2) with z the window as
+ * projected and y its projection [units of the window]; written with word.
+ * NULL: not computed.
  * @param step What happened; always written.
  * @return 0, or -1 if a step inside refused (message on log). After -1 the
  * stream must only be freed.
@@ -128,13 +131,51 @@ void spartan_stream_free(SpartanStream *s);
  *   type 1 test, which needs a full ring, cannot fire in the same window, and
  *   epoch 0 opens in a window that writes no word.
  */
-int spartan_stream_push(SpartanStream *s, const double *window, int *word,
-                        SpartanStep *step);
+int spartan_stream_push(SpartanStream* s, const double* window, int* word,
+                        double* resid, SpartanStep* step);
+
+/**
+ * @brief Hands the stream a whole array of frames, to be read by
+ * spartan_stream_run.
+ *
+ * @param frames n_values numbers, frame after frame, channels numbers per
+ * frame (the layout of a data file, one frame per line). NOT copied: the
+ * array must stay alive and unchanged until spartan_stream_run reports done,
+ * or until the next attach or the free.
+ * @param n_values Length of frames; must be a multiple of channels.
+ * @return 0, or -1 if the length does not divide into frames.
+ */
+int spartan_stream_attach(SpartanStream* s, const double* frames,
+                          long n_values);
+
+/**
+ * @brief Pushes the attached frames through the stream, window after window,
+ * inside the C: the same windows, in the same order, as the CLI reads from a
+ * file.
+ *
+ * Returns to the caller when the frames run out (*done = 1), when cap words
+ * were written, or right after a window that opened an epoch
+ * (step->opened_epoch = 1): the epoch's dictionary and basis can then be
+ * read before any later window could change them. Call again to go on.
+ *
+ * @param words Room for cap words, k ints each, filled from words[0].
+ * @param resid Room for cap residuals, resid[i] the residual of word i (see
+ * spartan_stream_push); NULL: not computed.
+ * @param window Room for cap indices: window[i] is the window word i belongs
+ * to, counted from 0 over every window, the warm-up included (the first
+ * column of the CLI's words.csv).
+ * @param cap Words that fit in words and window.
+ * @param step The last window pushed.
+ * @param done Set to 1 when the frames are used up.
+ * @return Words written, or -1 on a refusal inside (message on log).
+ */
+long spartan_stream_run(SpartanStream* s, int* words, double* resid,
+                        long* window, long cap, SpartanStep* step, int* done);
 
 /**
  * @brief The settings in force, every default resolved.
  */
-const Config *spartan_stream_config(const SpartanStream *s);
+const Config* spartan_stream_config(const SpartanStream* s);
 
 /**
  * @brief Copies the CURRENT epoch's dictionary into caller arrays.
@@ -146,18 +187,18 @@ const Config *spartan_stream_config(const SpartanStream *s);
  *
  * Called right after a push that opened an epoch, this is that epoch's.
  */
-void spartan_stream_dictionary(const SpartanStream *s, double *ev, int *bits,
-                               int *alphabet, double *bkpt);
+void spartan_stream_dictionary(const SpartanStream* s, double* ev, int* bits,
+                               int* alphabet, double* bkpt);
 
 /**
  * @brief Copies the CURRENT epoch's basis, k rows of m, into v (k*m doubles,
  * row j starts at v[j*m]).
  */
-void spartan_stream_basis(const SpartanStream *s, double *v);
+void spartan_stream_basis(const SpartanStream* s, double* v);
 
 /**
  * @brief Copies the run summary into out.
  */
-void spartan_stream_stats(const SpartanStream *s, SpartanStats *out);
+void spartan_stream_stats(const SpartanStream* s, SpartanStats* out);
 
 #endif /* SPARTAN_STREAM_H */

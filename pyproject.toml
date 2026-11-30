@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=74"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onlinespartan"
+version = "0.1.0"
+description = "Online SPARTAN: a streaming symbolic representation of time series whose words stay comparable across basis changes"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[tool.setuptools]
+py-modules = ["onlinespartan"]
+
+# The two designs of a re-basing, the same C sources as the Makefile's lib
+# target. They are plain shared libraries loaded with ctypes; setuptools only
+# compiles them and installs them next to onlinespartan.py
+[[tool.setuptools.ext-modules]]
+name = "_onlinespartan_pca"
+sources = ["csrc/spartan.c", "csrc/spartan_stream.c", "csrc/spartan_query.c",
+           "csrc/stream.c", "csrc/config.c"]
+extra-compile-args = ["-O2", "-std=c11"]
+libraries = ["m"]
+
+[[tool.setuptools.ext-modules]]
+name = "_onlinespartan_oja"
+sources = ["csrc/spartan.c", "csrc/spartan_stream.c", "csrc/spartan_query.c",
+           "csrc/stream.c", "csrc/config.c"]
+define-macros = [["STAGING_A", "1"]]
+extra-compile-args = ["-O2", "-std=c11"]
+libraries = ["m"]

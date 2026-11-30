@@ -2,7 +2,15 @@
 """Python against the CLI: the same cases as the golden, through the library.
 
 For every golden case the Python binding (onlinespartan.py) runs the stream
-window by window and must give back what the CLI wrote, exactly:
+four ways, and each must give back what the CLI wrote, exactly:
+
+    push       Stream.push, one window per call
+    encode     encode(), the whole stream inside the C
+    save       Representation.save: the files, byte for byte (settings.cfg
+               by its algorithm keys, its file paths differ)
+    load       load() of the golden folder: the same numbers encode gave
+
+What is compared:
 
     words      every letter of every window, and the window it belongs to
     epochs     every line of epochs.csv, formatted as main.c formats it
@@ -24,6 +32,8 @@ import json
 import os
 import sys
 import sys as _sys
+import tempfile
+import time
 
 import numpy as np
 
@@ -32,10 +42,18 @@ ROOT = os.path.dirname(HERE)
 _sys.path.insert(0, ROOT)
 _sys.path.insert(0, HERE)
 import golden  # noqa: E402  the cases and where their inputs live
+
 import onlinespartan as osp  # noqa: E402
 
 REBASE = {"B": "pca", "A": "oja"}
 DBL_MAX = sys.float_info.max
+
+
+def read_frames(path, d):
+    """The data file as (n_frames, d). float() and the C's strtod both round
+    the decimal text correctly, so the numbers are the C's numbers."""
+    with open(path) as f:
+        return np.array(f.read().split(), dtype=np.float64).reshape(-1, d)
 
 
 def windows(path, d, m_time, stride):
@@ -52,34 +70,81 @@ def windows(path, d, m_time, stride):
     )
 
 
+def epoch_line(e):
+    # main.c, record_epoch: "%ld,%ld,%.9f,%.9f,%.6f,%d\n"
+    return "%d,%d,%.9f,%.9f,%.6f,%d" % (
+        e["number"],
+        e["first_window"],
+        e["theta"],
+        e["staleness"],
+        e["score"],
+        e["type"],
+    )
+
+
+def as_text(rep):
+    """A Representation in the shape run_python returns."""
+    words = [
+        ",".join([str(int(i))] + [str(int(v)) for v in w] + ["%.17g" % r])
+        for i, w, r in zip(rep.window, rep.words, rep.r)
+    ]
+    epochs = [epoch_line(e) for e in rep.epochs]
+    saved = {e["number"]: (e, e["basis"]) for e in rep.epochs}
+    return words, epochs, saved, rep.settings
+
+
 def run_python(case_dir, meta):
-    """Runs the stream in Python on one case. Returns (words rows as text,
-    epochs lines as text, {n: (dictionary, basis)}, settings dict)."""
+    """Runs the stream in Python on one case, one window per call. Returns
+    (words rows as text, epochs lines as text, {n: (dictionary, basis)},
+    settings dict, seconds spent pushing)."""
     settings = dict(channels=meta["channels"], **meta["extra"])
     words, epochs, saved = [], [], {}
     with osp.Stream(settings, rebase=REBASE[meta["build"]]) as s:
         res = s.settings()
         inp = golden.input_path(meta["input"], create=False)
         W = windows(inp, int(res["channels"]), int(res["window"]), int(res["stride"]))
+        t0 = time.perf_counter()
         for i, x in enumerate(W):
-            word, epoch = s.push(x)
+            word, r, epoch = s.push(x)
             if epoch is not None:
-                # main.c, record_epoch: "%ld,%ld,%.9f,%.9f,%.6f,%d\n"
-                epochs.append(
-                    "%d,%d,%.9f,%.9f,%.6f,%d"
-                    % (
-                        epoch["number"],
-                        epoch["first_window"],
-                        epoch["theta"],
-                        epoch["staleness"],
-                        epoch["score"],
-                        epoch["type"],
-                    )
-                )
+                epochs.append(epoch_line(epoch))
                 saved[epoch["number"]] = (s.dictionary(), s.basis())
             if word is not None:
-                words.append(",".join([str(i)] + [str(int(v)) for v in word]))
-    return words, epochs, saved, res
+                words.append(
+                    ",".join([str(i)] + [str(int(v)) for v in word] + ["%.17g" % r])
+                )
+        sec = time.perf_counter() - t0
+    return words, epochs, saved, res, sec
+
+
+def run_encode(meta):
+    """The same case through encode(). Returns (Representation, seconds)."""
+    settings = dict(meta["extra"])
+    frames = read_frames(
+        golden.input_path(meta["input"], create=False), meta["channels"]
+    )
+    t0 = time.perf_counter()
+    rep = osp.encode(frames, settings, rebase=REBASE[meta["build"]])
+    return rep, time.perf_counter() - t0
+
+
+def compare_saved(case_dir, rep):
+    """rep.save into a temporary folder, every file against the golden byte
+    for byte; settings.cfg by its algorithm keys."""
+    with tempfile.TemporaryDirectory() as tmp:
+        rep.save(tmp)
+        names = sorted(os.listdir(tmp))
+        for f in names:
+            if f == "settings.cfg":
+                continue
+            a = open(os.path.join(case_dir, f), "rb").read()
+            b = open(os.path.join(tmp, f), "rb").read()
+            if a != b:
+                return "save: %s differs from the CLI's" % f
+        g = {f for f in os.listdir(case_dir) if f not in ("case.json", "stderr.txt")}
+        if g != set(names):
+            return "save: files %s vs %s" % (sorted(g), names)
+    return None
 
 
 def read_lines(path, skip_header=True):
@@ -183,15 +248,30 @@ def main():
     print()
     print("%-28s %-5s %s" % ("case", "build", "result"))
     same = bad = 0
+    t_push = t_enc = 0.0
+    n_windows = 0
     for name, build, _, _, _ in cases:
         case_dir = os.path.join(golden.GOLD, golden.case_id(name, build))
         meta = json.load(open(os.path.join(case_dir, "case.json")))
-        words, epochs, saved, res = run_python(case_dir, meta)
+        words, epochs, saved, res, sec = run_python(case_dir, meta)
+        t_push += sec
         diff = compare(case_dir, words, epochs, saved, res)
+        if diff:
+            diff = "push: " + diff
+        if diff is None:
+            rep, sec = run_encode(meta)
+            t_enc += sec
+            n_windows += int(rep.window[-1]) + 1 if len(rep.window) else 0
+            d = compare(case_dir, *as_text(rep))
+            diff = ("encode: " + d) if d else compare_saved(case_dir, rep)
+        if diff is None:
+            back = osp.load(case_dir)
+            d = compare(case_dir, *as_text(back))
+            diff = ("load: " + d) if d else None
         if diff is None:
             print(
-                "%-28s %-5s identical (%d words, %d epochs)"
-                % (name, build, len(words), len(epochs))
+                "%-28s %-5s identical (%d words, %d epochs; push, encode, "
+                "save, load)" % (name, build, len(words), len(epochs))
             )
             same += 1
         else:
@@ -199,6 +279,11 @@ def main():
             bad += 1
     print()
     print("%d identical, %d different" % (same, bad))
+    if t_enc > 0:
+        print(
+            "windows through the C: push %.0f/s, encode %.0f/s (%.1fx)"
+            % (n_windows / t_push, n_windows / t_enc, t_push / t_enc)
+        )
     return 0 if bad == 0 else 1
 
 
