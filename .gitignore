@@ -1,21 +1,21 @@
+# build products
 build/
-tests/*/out/
-scratch/
+*.egg-info/
 __pycache__/
-venv/
 *.pyc
+
+# Python environments
+.venv/
+venv/
 
 # generated or downloaded data, rebuilt by make data or fetched again
 tests/*/data/
 tests/*/ref/
 tests/*/truth/
 tests/real/
+tests/*/out/
 tests/golden/_run/
 
-# sweep results
+# experiment results and scratch
 out/
-.venv/
-build/lib.*/
-build/temp.*/
-*.egg-info/
-.venv/
+scratch/

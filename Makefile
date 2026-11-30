@@ -5,9 +5,10 @@ LDLIBS   = -lm
 PYTHON   = python3
 
 # The authors' checkout: ref_spartan.py loads their SPARTAN class from it and
-# compare_stages.py their distance code. Override per call if it lives
-# elsewhere:  make compare SPARTAN_REPO=/path/to/SPARTAN-main
-SPARTAN_REPO = ~/dev/SPARTAN-main
+# compare_stages.py their distance code. Taken from the environment, as
+# bench/ does (export SPARTAN_REPO=...), or per call:
+#     make compare SPARTAN_REPO=/path/to/SPARTAN
+SPARTAN_REPO ?=
 
 # Everything except main.c, so a unit test can link the same code without
 # dragging in a second main()
@@ -24,8 +25,6 @@ BIN = build
 CFG     = tests/tsb/cfg/tsb_drift.cfg
 OUT_DIR = $(shell sed -n 's/^[[:space:]]*out_dir[[:space:]]*=[[:space:]]*//p' $(CFG))
 
-# When the C stops, its reason is in the log the target writes, so the
-# targets print the end of that log instead of failing silently
 # The summary lines run prints. "time" is deliberately absent: it changes
 # every run
 KEEP = '^(ev|bits|alphabet|score|windows|drift|noise|rate|overshoot|epochs|late|staleness)'
@@ -90,7 +89,8 @@ data:
 	$(PYTHON) tools/make_tsb.py
 
 # One run of the C. Words go where the cfg says, the full log to run.log,
-# the summary to the terminal
+# the summary to the terminal; when the C stops, the end of the log, instead
+# of a silent failure
 run: $(BIN)/spartan_toy
 	@mkdir -p $(OUT_DIR)
 	@./$(BIN)/spartan_toy $(CFG) 2> $(OUT_DIR)/run.log \

@@ -450,8 +450,8 @@ class Representation:
         )
 
     def query(self, windows, c=None, metric="mindist"):
-        """Lower bounds between live raw windows and stored rows c (all
-        rows if None): a (len(windows), len(c)) array. windows is (nq, m)
+        """Distances between live raw windows and stored rows c (all rows
+        if None): a (len(windows), len(c)) array. windows is (nq, m)
         or (m,), m = channels * window, laid out as windows() gives them,
         not z-normed (the C does it as the stream did).
 
@@ -485,6 +485,8 @@ class Representation:
         rq = None if rq is None else np.ascontiguousarray(rq, dtype=np.float64)
         resc = np.ascontiguousarray(self.r[c], dtype=np.float64)
         out = np.zeros((nq, len(c)))
+        # The distance code (spartan_query.c) is the same in both libraries,
+        # whichever design wrote the words
         rc = _lib("pca").spartan_distance_matrix(
             form_id,
             metrics[metric],
@@ -673,8 +675,10 @@ def encode(frames, settings="", rebase="pca"):
     else:
         st["channels"] = x.shape[1]
         text = settings_text(st)
-    flat = np.ascontiguousarray(x.reshape(-1))  # alive until the end: the C
-    with Stream(text, rebase=rebase) as s:  # reads it in place
+    # flat stays alive until the end: attach does not copy, the C reads it
+    # in place
+    flat = np.ascontiguousarray(x.reshape(-1))
+    with Stream(text, rebase=rebase) as s:
         res = s.settings()
         m_time, stride = int(res["window"]), int(res["stride"])
         n_win = 0 if len(x) < m_time else 1 + (len(x) - m_time) // stride
