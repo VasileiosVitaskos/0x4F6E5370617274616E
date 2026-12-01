@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def _library(built, installed):
     """build/<built> after make lib, else the module pip installed (found, not imported: loaded with ctypes)."""
-    path = os.path.join(HERE, "build", built)
+    path = os.path.join(os.path.dirname(HERE), "build", built)  # HERE is onlinespartan/, build/ sits next to it
     if os.path.exists(path):
         return path
     spec = importlib.util.find_spec(installed)
@@ -151,7 +151,7 @@ def _lib(rebase):
         if c_size != ctypes.sizeof(py):
             raise RuntimeError(
                 "%s is %d bytes in the C and %d here: csrc/spartan_stream.h "
-                "and onlinespartan.py describe different structs"
+                "and onlinespartan/__init__.py describe different structs"
                 % (py.__name__, c_size, ctypes.sizeof(py))
             )
     _loaded[rebase] = L
@@ -202,8 +202,8 @@ class Stream:
     """One run, window by window. settings: dict or text, the C's default for the rest; rebase: "pca" or "oja"."""
 
     def __init__(self, settings="", rebase="pca"):
+        self._s = None  # before _lib: if it raises, __del__ still finds the attribute
         self._L = _lib(rebase)
-        self._s = None
         text = settings_text(settings)
         s = self._L.spartan_stream_open(text.encode(), None)
         if not s:
@@ -338,11 +338,12 @@ class Representation:
 
     def distance(self, q, c, form="search", frames=None, metric="mindist"):
         """(len(q), len(c)); a two-epoch pair lives in the older epoch. search: later window re-cut (needs frames); box/join: see below."""
-        # box = carried box - sin(theta) * stored r; join = same, r from the word; both need window_znorm. "l1" (no bound): search only
+        # box = carried box - sin(theta) * stored r; join = same, r from the word; both need window_znorm
+        # metric "l1" (no bound) or "both" (-> (mindist, l1) from one pass, sharing the recuts): search only
         forms = {"search": 0, "box": 1, "join": 2}
         if form not in forms:
             raise ValueError("form must be search, box or join, not %r" % form)
-        if metric == "l1" and form != "search":
+        if metric in ("l1", "both") and form != "search":
             raise ValueError(
                 "l1 compares letters, which only search puts "
                 "in one epoch: use form='search'"
@@ -371,7 +372,7 @@ class Representation:
         )
 
     def query(self, windows, c=None, metric="mindist"):
-        """(nq, len(c)) between live raw windows (nq, m) and stored rows c (all if None); each window cut in its candidate's epoch."""
+        """(nq, len(c)) between live raw windows (nq, m) and stored rows c (all if None); each window cut in its candidate's epoch; metric "both" -> (mindist, l1)."""
         x = np.ascontiguousarray(windows, dtype=np.float64)
         if x.ndim == 1:
             x = x[None, :]
@@ -383,9 +384,9 @@ class Representation:
 
     def _matrix(self, form_id, metric, form, wq, eq, rq, xq, c, xc):
         """One spartan_distance_matrix call; wq and eq None mean live queries."""
-        metrics = {"mindist": 0, "l1": 1}
+        metrics = {"mindist": 0, "l1": 1, "both": 2}
         if metric not in metrics:
-            raise ValueError("metric must be mindist or l1, not %r" % metric)
+            raise ValueError("metric must be mindist, l1 or both, not %r" % metric)
         bases, bkpts, alphas = self._tables()
         k = self.words.shape[1]
         d = int(self.settings["channels"])
@@ -397,7 +398,7 @@ class Representation:
         eq = None if eq is None else np.ascontiguousarray(eq, dtype=C_INT)
         rq = None if rq is None else np.ascontiguousarray(rq, dtype=np.float64)
         resc = np.ascontiguousarray(self.r[c], dtype=np.float64)
-        out = np.zeros((nq, len(c)))
+        out = np.zeros((2 if metric == "both" else 1, nq, len(c)))  # both: plane 0 MINDIST, plane 1 L1
         # spartan_query.c is the same in both libraries, whichever design wrote the words
         rc = _lib("pca").spartan_distance_matrix(
             form_id,
@@ -430,7 +431,7 @@ class Representation:
             )
         if rc != 0:
             raise RuntimeError("spartan_distance_matrix returned %d" % rc)
-        return out
+        return (out[0], out[1]) if metric == "both" else out[0]
 
     def _tables(self):
         """Every epoch's basis, cuts and alphabets as the flat arrays the C reads, built once."""

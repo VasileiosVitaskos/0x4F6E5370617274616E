@@ -15,12 +15,10 @@ import onlinespartan as osp  # noqa: E402
 
 TASK = "task1"
 
-OURS = (
-    ("search", "mindist"),
-    ("box", "mindist"),
-    ("join", "mindist"),
-    ("search", "l1"),
-)  # l1 exists for search only
+BOX_FORMS = (
+    "box",
+    "join",
+)  # MINDIST only; search gives MINDIST and L1 in one call (metric "both")
 
 # (method, their metric, our form, is a lower bound)
 THEIRS = (
@@ -119,23 +117,23 @@ def evaluate(job):
         new = [e for e in rep.epochs if e["type"] in (1, 2)]
         add(method, "-", "epochs_t1", sum(e["type"] == 1 for e in new))
         add(method, "-", "epochs_t2", sum(e["type"] == 2 for e in new))
+        # a type 1 is decided one window before its first_window, a type 2 at it (spartan_stream.c:1032, :835)
         add(
             method,
             "-",
             "epochs_test",
-            sum(e["first_window"] >= first_test for e in new),
+            sum(e["first_window"] - (e["type"] == 1) >= first_test for e in new),
         )
         add(method, "-", "worst_noise_deg", np.degrees(rep.stats["worst_noise"]))
-        for form, metric in OURS:
+        t = common.timer()
+        D, L1 = rep.distance(test, train, form="search", frames=frames, metric="both")
+        seconds = t_encode + t()  # one call for both rows
+        score(method, "search", D, seconds, True)
+        score(method, "l1", L1, seconds, False)
+        for form in BOX_FORMS:
             t = common.timer()
-            D = rep.distance(test, train, form=form, frames=frames, metric=metric)
-            score(
-                method,
-                "l1" if metric == "l1" else form,
-                D,
-                t_encode + t(),
-                metric == "mindist",
-            )
+            D = rep.distance(test, train, form=form)
+            score(method, form, D, t_encode + t(), True)
 
     for theta in common.THETAS:
         guarded("online_t%g" % theta, "-", lambda: online(theta))
@@ -147,18 +145,13 @@ def evaluate(job):
         )
         t_encode = t()
         add("offline", "-", "epochs", len(off.epochs))  # must be 1
-        for metric in ("mindist", "l1"):
-            t = common.timer()
-            D = off.query(
-                X_te, c=train, metric=metric
-            )  # words of the second copy are rows 0..n_tr-1
-            score(
-                "offline",
-                "l1" if metric == "l1" else "search",
-                D,
-                t_encode + t(),
-                metric == "mindist",
-            )
+        t = common.timer()
+        D, L1 = off.query(
+            X_te, c=train, metric="both"
+        )  # words of the second copy are rows 0..n_tr-1
+        seconds = t_encode + t()
+        score("offline", "search", D, seconds, True)
+        score("offline", "l1", L1, seconds, False)
 
     guarded("offline", "-", offline)
 
