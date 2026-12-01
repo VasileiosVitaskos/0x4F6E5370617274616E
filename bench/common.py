@@ -186,16 +186,19 @@ def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
     if warmup >= len(X_tr):
         X_warm = X_tr.copy()
     else:
-        chosen = []
-        for c in np.unique(y_tr):
-            ix = np.flatnonzero(y_tr == c)
-            chosen.extend(ix[: max(1, int(round(warmup * len(ix) / len(y_tr))))])
-        chosen = np.array(
-            chosen[:warmup], dtype=int
-        )  # rounding can overshoot: cut back
-        if len(chosen) < warmup:  # or undershoot: fill from the rest
-            rest = np.setdiff1d(np.arange(len(X_tr)), chosen)
-            chosen = np.concatenate([chosen, rest[: warmup - len(chosen)]])
+        cls, counts = np.unique(y_tr, return_counts=True)
+        take = np.full(
+            len(cls), int(warmup >= len(cls))
+        )  # one per class first, when there is room for it
+        left = warmup - take.sum()
+        # the rest in proportion, largest remainder: sums to warmup exactly and no class can be cut off
+        quota = left * (counts - take) / (counts - take).sum()
+        extra = np.floor(quota).astype(int)
+        extra[np.argsort(-(quota - extra), kind="stable")[: left - extra.sum()]] += 1
+        take += extra
+        chosen = np.concatenate(
+            [np.flatnonzero(y_tr == c)[:t] for c, t in zip(cls, take)]
+        )
         rng.shuffle(chosen)
         X_warm = X_tr[chosen]
     # warm-up series appear again in train: the warm-up fits the first basis and gets no words
@@ -232,10 +235,11 @@ def spartan_words(clf, X):
     return clf.spartan.transform((X - clf._mean) / clf._std).astype(int)
 
 
-def spartan_mindist(repo, clf, Wq, Wc, rows=100):
-    """Their spartan_pca_mindist, in blocks of rows queries."""
+def spartan_mindist(repo, clf, Wq, Wc):
+    """Their spartan_pca_mindist, in memory-bounded blocks of queries (same numbers: rows are independent)."""
     mdb = [np.asarray(b, dtype=float) for b in clf.spartan.mindist_breakpoints]
     f = theirs(repo).dist.spartan_pca_mindist
+    rows = _rows_for(len(Wc), Wq.shape[1])
     return np.vstack([f(Wq[i : i + rows], Wc, mdb) for i in range(0, len(Wq), rows)])
 
 
@@ -352,9 +356,12 @@ def sfa_distance(Wq, Wc, bp, rows=100):
     return np.vstack(out)
 
 
-def euclidean(repo, Xq, Xc, rows=100):
-    """Their euclidean_vectorized, in blocks of rows queries."""
+def euclidean(repo, Xq, Xc):
+    """Their euclidean_vectorized, in memory-bounded blocks of queries (same numbers: rows are independent)."""
     f = theirs(repo).dist.euclidean_vectorized
+    rows = _rows_for(
+        len(Xc), Xq.shape[1]
+    )  # it builds a (rows, n_c, m) temporary: 100 rows of long series ran into GBs
     return np.vstack([f(Xq[i : i + rows], Xc) for i in range(0, len(Xq), rows)])
 
 

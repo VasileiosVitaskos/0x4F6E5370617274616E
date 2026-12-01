@@ -63,6 +63,7 @@ static int side_prepare(DistSide* s, long n, const int* w, const int* ep,
                         const double* bkpts, const int* alphabets) {
   int m = d * m_time;
   double x_max = sqrt((double)m);
+  long na = n > 0 ? n : 1; /* malloc(0) may return NULL: size by >= 1 row */
   s->n = n;
   s->w = w;
   s->ep = ep;
@@ -71,10 +72,10 @@ static int side_prepare(DistSide* s, long n, const int* w, const int* ep,
   for (long i = 0; ep && i < n; i++)
     if (ep[i] < 0 || ep[i] >= n_epochs) return -1;
   if (need_boxes) {
-    size_t cells = (size_t)n * n_epochs;
-    s->lo = malloc((size_t)n * k * sizeof(double));
-    s->hi = malloc((size_t)n * k * sizeof(double));
-    s->r_word = malloc((size_t)n * sizeof(double));
+    size_t cells = (size_t)na * n_epochs;
+    s->lo = malloc((size_t)na * k * sizeof(double));
+    s->hi = malloc((size_t)na * k * sizeof(double));
+    s->r_word = malloc((size_t)na * sizeof(double));
     s->clo = malloc(cells * k * sizeof(double));
     s->chi = malloc(cells * k * sizeof(double));
     s->cdone = calloc(cells, 1);
@@ -89,9 +90,9 @@ static int side_prepare(DistSide* s, long n, const int* w, const int* ep,
     }
   }
   if (!x) return 0;
-  s->zx = malloc((size_t)n * m * sizeof(double));
-  s->recut = malloc((size_t)n * n_epochs * k * sizeof(int));
-  s->rdone = calloc((size_t)n * n_epochs, 1);
+  s->zx = malloc((size_t)na * m * sizeof(double));
+  s->recut = malloc((size_t)na * n_epochs * k * sizeof(int));
+  s->rdone = calloc((size_t)na * n_epochs, 1);
   if (!s->zx || !s->recut || !s->rdone) return -3;
   for (long i = 0; i < n; i++) {
     double* z = &s->zx[i * m];
@@ -143,6 +144,19 @@ static double word_dist(const int* a, const int* b, int k, int A,
   return (double)sum;
 }
 
+/* out[at] = the pair's distance; BOTH: MINDIST at out[at], L1 at out[plane +
+ * at] */
+static void put_dist(double* out, size_t at, size_t plane, int metric,
+                     const int* a, const int* b, int k, int A,
+                     const double* t) {
+  if (metric == SPARTAN_METRIC_BOTH) {
+    out[at] = word_dist(a, b, k, A, t, 0);
+    out[plane + at] = word_dist(a, b, k, A, t, 1);
+  } else {
+    out[at] = word_dist(a, b, k, A, t, metric == SPARTAN_METRIC_L1);
+  }
+}
+
 int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
                             int window_znorm, int n_epochs, const double* bases,
                             const double* bkpts, const int* alphabets, long nq,
@@ -152,15 +166,17 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
                             double* out) {
   int m = d * m_time;
   if (form < SPARTAN_FORM_SEARCH || form > SPARTAN_FORM_JOIN ||
-      (metric != SPARTAN_METRIC_MINDIST && metric != SPARTAN_METRIC_L1) ||
+      (metric != SPARTAN_METRIC_MINDIST && metric != SPARTAN_METRIC_L1 &&
+       metric != SPARTAN_METRIC_BOTH) ||
       d < 1 || m_time < 1 || k < 1 || n_epochs < 1 || nq < 0 || nc < 0 ||
       !bases || !bkpts || !alphabets || !out || (nq && wq && !eq) ||
       (nc && (!wc || !ec)))
     return -1;
   // L1 compares letters, and only search puts both words of a pair in one
   // epoch's letters; box and join carry a box, which has no letters
-  int l1 = metric == SPARTAN_METRIC_L1;
-  if (l1 && form != SPARTAN_FORM_SEARCH) return -1;
+  if (metric != SPARTAN_METRIC_MINDIST && form != SPARTAN_FORM_SEARCH)
+    return -1;
+  size_t plane = (size_t)nq * nc; /* where the L1 plane starts, BOTH only */
   // box and join bound the residual by sqrt(m), the length of a z-normed
   // window; a raw window has no such bound
   if (form != SPARTAN_FORM_SEARCH && !window_znorm) return -2;
@@ -228,15 +244,15 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
         int e = c.ep[j];
         const int* wl =
             side_recut(&q, i, e, n_epochs, k, m, bases, bkpts, alphabets, y);
-        out[i * nc + j] =
-            word_dist(wl, &c.w[j * k], k, A, &gap2[e * per_epoch], l1);
+        put_dist(out, (size_t)i * nc + j, plane, metric, wl, &c.w[j * k], k, A,
+                 &gap2[e * per_epoch]);
         continue;
       }
       int ei = q.ep[i], ej = c.ep[j];
       double* o = &out[i * nc + j];
       if (ei == ej) {
-        *o = word_dist(&q.w[i * k], &c.w[j * k], k, A, &gap2[ei * per_epoch],
-                       l1);
+        put_dist(out, (size_t)i * nc + j, plane, metric, &q.w[i * k],
+                 &c.w[j * k], k, A, &gap2[ei * per_epoch]);
         continue;
       }
       // The pair lives in the OLDER epoch; the later row is the one that is
@@ -251,7 +267,8 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
         }
         const int* wl =
             side_recut(L, l, e_old, n_epochs, k, m, bases, bkpts, alphabets, y);
-        *o = word_dist(wl, &E->w[r * k], k, A, &gap2[e_old * per_epoch], l1);
+        put_dist(out, (size_t)i * nc + j, plane, metric, wl, &E->w[r * k], k, A,
+                 &gap2[e_old * per_epoch]);
         continue;
       }
       size_t pe = (size_t)e_old * n_epochs + e_new;
