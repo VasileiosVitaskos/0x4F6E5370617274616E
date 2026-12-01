@@ -87,15 +87,15 @@ def lambda_free(method):
     return not any(method == m or method.startswith(m + "_t") for m in LAMBDA_METHODS)
 
 
-def load(paths):
-    """{(dataset, w, alpha, lam|None, method, form): accuracy} over all files (cluster shards); lam None where it has no effect."""
+def load(paths, task=TASK, metric="acc"):
+    """{(dataset, w, alpha, lam|None, method, form): value of metric} over all files (cluster shards); lam None where it has no effect."""
     acc, datasets, configs = {}, set(), set()
     for path in paths:
         with open(path) as f:
             for r in csv.DictReader(f):
                 if (
-                    r["task"] != TASK
-                    or r["metric"] != "acc"
+                    r["task"] != task
+                    or r["metric"] != metric
                     or r["error"]
                     or r["value"] == ""
                 ):
@@ -150,7 +150,7 @@ def cliques(ranks, cd):
     return [(r[i], r[j]) for i, j in runs]
 
 
-def cd_layout(specs, table, name, out):
+def cd_layout(specs, table, name, out, tex=None):
     """Writes <name>.csv (labels), <name>_leaders.csv, <name>_cliques.csv and <name>.tex. Returns files written."""
     data = complete(table)
     n, k = data.shape
@@ -216,7 +216,7 @@ def cd_layout(specs, table, name, out):
         _tex(
             out,
             name + ".tex",
-            CD_TEX
+            (tex or CD_TEX)
             % dict(
                 name=name,
                 k=k,
@@ -258,7 +258,7 @@ CD_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{pl
 # --- pairwise scatter ---
 
 
-def pairwise(xs, ys, x_spec, y_spec, out):
+def pairwise(xs, ys, x_spec, y_spec, out, tex=None):
     """Writes pair_<x>_vs_<y>.csv and .tex; returns (files, summary row)."""
     keep = ~(np.isnan(xs) | np.isnan(ys))
     x, y = xs[keep], ys[keep]
@@ -278,7 +278,7 @@ def pairwise(xs, ys, x_spec, y_spec, out):
         _tex(
             out,
             name + ".tex",
-            PAIR_TEX
+            (tex or PAIR_TEX)
             % dict(
                 name=name,
                 xl=x_spec[3],
