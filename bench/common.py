@@ -304,10 +304,22 @@ def _rows_for(n_ref, w, budget=2**28):
     return max(1, budget // (8 * max(1, n_ref) * max(1, w)))
 
 
+def blocks(n, rows):
+    """(i0, i1) over 0..n in near-equal parts of at most rows: no 1-row tail, which their transforms squeeze to 1-D."""
+    parts = max(1, -(-n // rows))
+    edges = np.arange(parts + 1) * n // parts
+    return list(zip(edges[:-1], edges[1:]))
+
+
 def their_distances(repo, method, cfg, metric, X_tr, y_tr, X_te):
-    """(n_te, n_tr) from their classifier built from THEIR_CONFIGS; SFA's bound goes to sfa_mindist."""
+    """(n_te, n_tr) from their classifier built from THEIR_CONFIGS; SFA's bound goes to sfa_model."""
+    return their_model(repo, method, cfg, metric, X_tr, y_tr)(X_te)
+
+
+def their_model(repo, method, cfg, metric, X_tr, y_tr):
+    """Fitted on X_tr once: dist(Xq) -> (len(Xq), n_tr), any number of calls."""
     if (method, metric) == ("sfa", "sfa_mindist"):
-        return sfa_mindist(repo, cfg, X_tr, X_te)
+        return sfa_model(repo, cfg, X_tr)
     theirs(repo)
     module, name = THEIR_CLASSIFIERS[method]
     cls = getattr(
@@ -320,24 +332,30 @@ def their_distances(repo, method, cfg, metric, X_tr, y_tr, X_te):
     if method == "sax":
         # alpha > 10 gives a numpy array (sax.py:204), so `[float_min] + breakpoints` (sax_classifier.py:84) ADDS instead of prepending
         clf.breakpoints = list(clf.breakpoints)
-    # predict builds a (queries, n_tr, w) temporary at once: fed in blocks, same numbers, bounded memory
-    rows, out = _rows_for(len(X_tr), cfg["k"]), []
-    for i in range(0, len(X_te), rows):
-        clf.predict(X_te[i : i + rows])
-        out.append(np.asarray(clf.pred_dist_mat, dtype=float))
-    return np.vstack(out)
+    rows = _rows_for(len(X_tr), cfg["k"])
+
+    def dist(Xq):
+        # predict builds a (queries, n_tr, w) temporary at once: fed in blocks, same numbers, bounded memory
+        out = []
+        for i0, i1 in blocks(len(Xq), rows):
+            clf.predict(Xq[i0:i1])
+            out.append(np.asarray(clf.pred_dist_mat, dtype=float))
+        return np.vstack(out)
+
+    return dist
 
 
-def sfa_mindist(repo, cfg, X_tr, X_te):
-    """SFA's bound as their TLB code computes it (eval_tlb.py:155-172, 243-248): SFAWhole defaults, cfg's alpha/w, fitted on train."""
+def sfa_model(repo, cfg, X_tr):
+    """SFA's bound as their TLB code computes it (eval_tlb.py:155-172, 243-248): SFAWhole defaults, cfg's alpha/w, fitted on X_tr."""
     # not the classifier's 'sfa_mindist': it raises to the power sqrt(2) (sfa_classifier.py:251) and its SFA does not bound even undone
     theirs(repo)
     SFAWhole = importlib.import_module("TSB_Symbolic.symbolic.sfa.sfa_whole").SFAWhole
     sfa = SFAWhole(word_length=cfg["k"], alphabet_size=cfg["alpha"])
-    W_tr, _ = sfa.fit_transform(X_tr, None)
-    W_te, _ = sfa.transform(X_te, None)
-    return sfa_distance(
-        np.asarray(W_te), np.asarray(W_tr), np.asarray(sfa.breakpoints, dtype=float)
+    W_tr = np.asarray(sfa.fit_transform(X_tr, None)[0]).reshape(len(X_tr), -1)
+    bp = np.asarray(sfa.breakpoints, dtype=float)
+    # transform works series by series (DFT then the fitted bins), so a block gets the words the whole set would; reshape undoes its squeeze()
+    return lambda Xq: sfa_distance(
+        np.asarray(sfa.transform(Xq, None)[0]).reshape(len(Xq), -1), W_tr, bp
     )
 
 
