@@ -1,36 +1,4 @@
-"""Online SPARTAN for Python: numpy in, numpy out.
-
-The algorithm is the C library (csrc/), the very code the CLI runs; this
-file only carries numbers across. Nothing about the algorithm is computed
-here, so the CLI and Python cannot disagree.
-
-    import onlinespartan as osp
-    rep = osp.Encoder(window=128, components=8, total_bits=16).encode(x)
-    rep.words, rep.window, rep.epoch_of, rep.epochs     # numpy and dicts
-    D = rep.distance(test_rows, train_rows, "search", frames=x)
-    D = rep.distance(test_rows, train_rows, "join")      # words only
-    D = rep.query(live_windows)                          # raw, search
-    rep.save("run/");  rep = osp.load("run/")           # the CLI's files
-
-    with osp.Stream({"window": 128, "components": 8}) as s:   # one by one
-        word, r, epoch = s.push(window)
-
-The contract with the C is the SETTINGS TEXT, the format of a .cfg file:
-Python never builds the C's Config struct, so that struct can change freely,
-and the C's own parser applies the defaults and refuses a bad combination
-with the same message the CLI gives.
-
-Two libraries, the two designs of a re-basing:
-    rebase="pca"   exact PCA on the ring (default)
-    rebase="oja"   the STAGING_A design
-In a checkout they are build/libspartan.so and build/libspartan_A.so (make
-lib); after pip install they are the modules _onlinespartan_pca and
-_onlinespartan_oja, installed next to this file.
-
-encode runs the whole stream inside the C, in one call per epoch; Stream is
-the same stream one window per call, for a caller that receives windows as
-they come.
-"""
+"""Online SPARTAN for Python: numpy in, numpy out; every number is computed by the C library (csrc/)."""
 
 import ctypes
 import importlib.util
@@ -42,9 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _library(built, installed):
-    """build/<built> when make lib has run in this checkout, otherwise the
-    library pip install put on the path as module <installed> (found, not
-    imported: it is loaded with ctypes)."""
+    """build/<built> after make lib, else the module pip installed (found, not imported: loaded with ctypes)."""
     path = os.path.join(HERE, "build", built)
     if os.path.exists(path):
         return path
@@ -52,23 +18,24 @@ def _library(built, installed):
     return spec.origin if spec and spec.origin else path
 
 
+# pca: exact PCA on the ring (default); oja: the STAGING_A design
 LIBS = {
     "pca": _library("libspartan.so", "_onlinespartan_pca"),
     "oja": _library("libspartan_A.so", "_onlinespartan_oja"),
 }
 
-# C's int, whatever its size on this machine: words are int arrays in the C,
-# and numpy's default integer is 64 bits, which the C would read as two ints
+# C's int, whatever its size here: numpy's default int is 64-bit, which the C would read as two ints
 C_INT = np.dtype("i%d" % ctypes.sizeof(ctypes.c_int))
 
-# Settings keys about files: the CLI's business, never passed from here
-FILE_KEYS = ("input", "words", "out_dir", "pretty")
+FILE_KEYS = (
+    "input",
+    "words",
+    "out_dir",
+    "pretty",
+)  # the CLI's business, never passed from here
 
 
-# --------------------------------------------------------------------------
-# the two structs the C hands back, mirrored field for field
-# (csrc/spartan_stream.h). Checked against the C's own sizeof at load time
-# --------------------------------------------------------------------------
+# --- the structs the C hands back, field for field (csrc/spartan_stream.h); sizes checked against the C at load ---
 
 
 class _Epoch(ctypes.Structure):
@@ -109,7 +76,6 @@ class _Stats(ctypes.Structure):
 
 
 def _array(dtype):
-    """argtype for a contiguous numpy array of dtype, passed as a pointer."""
     return np.ctypeslib.ndpointer(dtype=dtype, flags="C_CONTIGUOUS")
 
 
@@ -117,11 +83,7 @@ _loaded = {}
 
 
 def _lib(rebase):
-    """The library for one design, loaded once, every function declared.
-
-    ctypes knows only names and addresses: the types below ARE the C
-    signatures as far as Python is concerned. A wrong one gives garbage, not
-    an error, which is why they are written here and nowhere else."""
+    """One design's library, loaded once. ctypes does not check: a wrong argtype gives garbage, not an error."""
     if rebase in _loaded:
         return _loaded[rebase]
     if ctypes.sizeof(ctypes.c_long) != 8:
@@ -173,6 +135,7 @@ def _lib(rebase):
         ctypes.POINTER(ctypes.c_int),
     ]
     L.spartan_stream_run.restype = ctypes.c_long
+    # order as in spartan_query.h: 7 ints, the epoch tables, then the query side and the candidate side
     L.spartan_distance_matrix.argtypes = (
         [ctypes.c_int] * 7
         + [_array(np.float64), _array(np.float64), _array(C_INT)]
@@ -207,9 +170,7 @@ def _epoch_dict(e):
 
 
 def settings_text(settings):
-    """A dict of settings as the text of a settings file. A str is passed
-    through. 'lamda' stands for 'lambda', which Python cannot use as a
-    keyword; booleans become true/false, the spelling config.c accepts."""
+    """dict -> settings-file text ('lamda' -> 'lambda', bools -> true/false); a str passes through."""
     if isinstance(settings, str):
         return settings
     lines = []
@@ -222,8 +183,7 @@ def settings_text(settings):
 
 
 def parse_settings(text):
-    """Settings text as a dict of strings, '#' comments dropped, plus the
-    '# const NAME = value' lines as numbers (config_dump's format)."""
+    """Settings text -> dict of strings; '# const NAME = value' lines (config_dump) as numbers."""
     out = {}
     for line in text.splitlines():
         if line.startswith("# const "):
@@ -239,11 +199,7 @@ def parse_settings(text):
 
 
 class Stream:
-    """One run of the stream, window by window.
-
-    settings   dict or settings text; anything not given is the C's default
-    rebase     "pca" (default) or "oja", which library runs it
-    """
+    """One run, window by window. settings: dict or text, the C's default for the rest; rebase: "pca" or "oja"."""
 
     def __init__(self, settings="", rebase="pca"):
         self._L = _lib(rebase)
@@ -265,15 +221,13 @@ class Stream:
         self._step = _Step()
 
     def settings_text(self):
-        """The settings in force, every default resolved, as the CLI writes
-        them to settings.cfg."""
+        """Settings in force, every default resolved, as the CLI writes settings.cfg."""
         n = self._L.spartan_stream_settings(self._s, None, 0)
         buf = ctypes.create_string_buffer(n + 1)
         self._L.spartan_stream_settings(self._s, buf, n + 1)
         return buf.value.decode()
 
     def settings(self):
-        """The settings in force as a dict, file keys left out."""
         return {
             k: v
             for k, v in parse_settings(self.settings_text()).items()
@@ -281,9 +235,7 @@ class Stream:
         }
 
     def push(self, window):
-        """One window of d * window numbers. Returns (word, r, epoch): word
-        is a copy of the k letters and r its residual, both None in the
-        warm-up; epoch is a dict when this window opened one, else None."""
+        """One window of d * window numbers -> (word, r, epoch); word and r None in the warm-up, epoch a dict only when one opened."""
         x = np.ascontiguousarray(window, dtype=np.float64)
         if x.shape != (self.m,):
             raise ValueError(
@@ -299,15 +251,15 @@ class Stream:
                 "the C stopped on this window; the stream is unusable now"
             )
         st = self._step
-        word = self._word.copy() if st.wrote_word else None
+        word = (
+            self._word.copy() if st.wrote_word else None
+        )  # copy: the C reuses the buffer on the next push
         r = self._r.value if st.wrote_word else None
         epoch = _epoch_dict(st.epoch) if st.opened_epoch else None
         return word, r, epoch
 
     def dictionary(self):
-        """The current epoch's dictionary: ev (k,), bits (k,), alphabet (k,)
-        and bkpt (k, MAX_ALPHABET), each row with alphabet - 1 cut points
-        and the DBL_MAX wall after them."""
+        """Current epoch: ev, bits, alphabet (k,) and bkpt (k, MAX_ALPHABET): alphabet - 1 cuts, then the DBL_MAX wall."""
         ev = np.zeros(self.k)
         bits = np.zeros(self.k, dtype=C_INT)
         alphabet = np.zeros(self.k, dtype=C_INT)
@@ -321,20 +273,19 @@ class Stream:
         )
 
     def basis(self):
-        """The current epoch's basis, (k, m), one direction per row."""
+        """Current epoch's basis (k, m), one direction per row."""
         v = np.zeros(self.k * self.m)
         self._L.spartan_stream_basis(self._s, v)
         return v.reshape(self.k, self.m)
 
     def stats(self):
-        """The run summary as a dict (angles in radians)."""
+        """Run summary (angles in radians)."""
         st = _Stats()
         self._L.spartan_stream_stats(self._s, ctypes.byref(st))
         return {name: getattr(st, name) for name, _ in _Stats._fields_}
 
     def close(self):
-        """Frees the C side. Safe to call twice; also done on garbage
-        collection and at the end of a with block."""
+        """Frees the C side; safe twice, also on garbage collection and leaving a with block."""
         if self._s:
             self._L.spartan_stream_free(self._s)
             self._s = None
@@ -349,30 +300,15 @@ class Stream:
         self.close()
 
 
-# --------------------------------------------------------------------------
-# a whole series at once
-# --------------------------------------------------------------------------
+# --- a whole series at once ---
 
 
 class Representation:
-    """What a run wrote, in memory: the CLI's out_dir as numpy.
+    """A run in memory; r = sqrt(|z|^2 - |y|^2), window counts every window from 0 (warm-up too), stats None when loaded."""
 
-    words      (n, k) letters, one row per window that got a word
-    r          (n,) each word's residual, sqrt(|z|^2 - |y|^2): the part of
-               the window its word leaves out (words.csv's last column)
-    window     (n,) the window each row belongs to, counted from 0 over every
-               window, the warm-up included (words.csv's first column)
-    epoch_of   (n,) the epoch that wrote each row
-    epochs     list of dicts, one per epoch, in order: number, first_window,
-               type (0 warm-up, 1 new split, 2 new directions), theta and
-               staleness [radians], score, and the epoch's basis (k, m), ev,
-               bits, alphabet and bkpt (k, MAX_ALPHABET)
-    settings   the settings in force (dict of strings), every default
-               resolved; settings_text the same as the C wrote it
-    """
-
-    def __init__(self, words, r, window, epochs, settings_text):
+    def __init__(self, words, r, window, epochs, settings_text, stats=None):
         self.words = words
+        self.stats = stats
         self.r = r
         self.window = window
         self.epochs = epochs
@@ -381,6 +317,7 @@ class Representation:
             k: v for k, v in parse_settings(settings_text).items() if k not in FILE_KEYS
         }
         firsts = np.array([e["first_window"] for e in epochs])
+        # side="right": a row written at an epoch's first window belongs to that epoch
         self.epoch_of = (
             np.searchsorted(firsts, window, side="right") - 1
             if len(epochs)
@@ -388,9 +325,7 @@ class Representation:
         )
 
     def windows(self, rows, frames):
-        """The raw windows of rows, cut from frames ((n,) or (n, channels),
-        the array given to encode) exactly as the C cut them: the values are
-        copied, nothing is computed. (len(rows), channels * window)."""
+        """Raw windows of rows cut from frames (the array given to encode) exactly as the C cut them: (len(rows), channels * window)."""
         x = np.asarray(frames, dtype=np.float64)
         if x.ndim == 1:
             x = x[:, None]
@@ -402,22 +337,8 @@ class Representation:
         return np.ascontiguousarray(x[idx].transpose(0, 2, 1).reshape(len(starts), -1))
 
     def distance(self, q, c, form="search", frames=None, metric="mindist"):
-        """Distances between rows q and rows c of this run: a
-        (len(q), len(c)) array. A pair written in one epoch is compared
-        directly; a pair from two epochs lives in the older one, by form:
-
-            "search"  the later row's window cut again there; no slack
-            "box"     its box carried there, sin(theta) * r off, r the one
-                      stored with its word: words and r
-            "join"    the same, r from the word alone: words only
-
-        search needs frames, the array given to encode, for the windows of
-        the later rows; box and join work on the stored rows alone and
-        ignore frames. box and join need z-normed windows (window_znorm
-        on).
-
-        metric: "mindist", the lower bound, or "l1", the symbolic L1
-        (sum of |a_j - b_j| on the letters, no bound), search only."""
+        """(len(q), len(c)); a two-epoch pair lives in the older epoch. search: later window re-cut (needs frames); box/join: see below."""
+        # box = carried box - sin(theta) * stored r; join = same, r from the word; both need window_znorm. "l1" (no bound): search only
         forms = {"search": 0, "box": 1, "join": 2}
         if form not in forms:
             raise ValueError("form must be search, box or join, not %r" % form)
@@ -450,15 +371,7 @@ class Representation:
         )
 
     def query(self, windows, c=None, metric="mindist"):
-        """Distances between live raw windows and stored rows c (all rows
-        if None): a (len(windows), len(c)) array. windows is (nq, m)
-        or (m,), m = channels * window, laid out as windows() gives them,
-        not z-normed (the C does it as the stream did).
-
-        A live window belongs to no epoch and is newer than all of them, so
-        each pair lives in the candidate's epoch: the window is cut again
-        there and compared, the search rule: MINDIST (no slack) or, with
-        metric="l1", the symbolic L1. No frames of the stored rows needed."""
+        """(nq, len(c)) between live raw windows (nq, m) and stored rows c (all if None); each window cut in its candidate's epoch."""
         x = np.ascontiguousarray(windows, dtype=np.float64)
         if x.ndim == 1:
             x = x[None, :]
@@ -469,7 +382,7 @@ class Representation:
         return self._matrix(0, metric, "search", None, None, None, x, c, None)
 
     def _matrix(self, form_id, metric, form, wq, eq, rq, xq, c, xc):
-        """One spartan_distance_matrix call. wq and eq None: live queries."""
+        """One spartan_distance_matrix call; wq and eq None mean live queries."""
         metrics = {"mindist": 0, "l1": 1}
         if metric not in metrics:
             raise ValueError("metric must be mindist or l1, not %r" % metric)
@@ -479,14 +392,13 @@ class Representation:
         m_time = int(self.settings["window"])
         znorm = self.settings["window_znorm"] == "true"
         nq = len(xq) if wq is None else len(wq)
-        # Kept in locals so the arrays live until the call returns
+        # held in locals: the C gets raw pointers, so the arrays must outlive the call
         wq = None if wq is None else np.ascontiguousarray(wq, dtype=C_INT)
         eq = None if eq is None else np.ascontiguousarray(eq, dtype=C_INT)
         rq = None if rq is None else np.ascontiguousarray(rq, dtype=np.float64)
         resc = np.ascontiguousarray(self.r[c], dtype=np.float64)
         out = np.zeros((nq, len(c)))
-        # The distance code (spartan_query.c) is the same in both libraries,
-        # whichever design wrote the words
+        # spartan_query.c is the same in both libraries, whichever design wrote the words
         rc = _lib("pca").spartan_distance_matrix(
             form_id,
             metrics[metric],
@@ -521,8 +433,7 @@ class Representation:
         return out
 
     def _tables(self):
-        """Every epoch's basis, cut points and alphabets as the flat arrays
-        the C reads, built once."""
+        """Every epoch's basis, cuts and alphabets as the flat arrays the C reads, built once."""
         if not hasattr(self, "_tab"):
             self._tab = (
                 np.ascontiguousarray(
@@ -538,9 +449,7 @@ class Representation:
         return self._tab
 
     def save(self, out_dir):
-        """Writes the CLI's files into out_dir (created if missing): words.csv,
-        epochs.csv, settings.cfg, dict_n.csv and basis_n.csv, formatted as
-        main.c formats them, so the CLI's tools and load() read them."""
+        """The CLI's files (words, epochs, settings, dict_n, basis_n) formatted as main.c does, so load() and the CLI tools read them."""
         os.makedirs(out_dir, exist_ok=True)
         k = self.words.shape[1]
         with open(os.path.join(out_dir, "words.csv"), "w") as f:
@@ -570,8 +479,7 @@ class Representation:
 
 
 def _write_dict(path, e):
-    """main.c write_dictionary, line for line: unused slots empty, the
-    DBL_MAX wall written as inf, every number %.17g."""
+    """main.c write_dictionary line for line: unused slots empty, the DBL_MAX wall as inf, %.17g."""
     max_a = e["bkpt"].shape[1]
     with open(path, "w") as f:
         f.write(
@@ -592,7 +500,7 @@ def _write_dict(path, e):
 
 
 def _write_basis(path, v):
-    """main.c write_basis, line for line."""
+    """main.c write_basis line for line."""
     k, m = v.shape
     with open(path, "w") as f:
         f.write("dir" + "".join(",v%d" % i for i in range(m)) + "\n")
@@ -604,9 +512,7 @@ DBL_MAX = np.finfo(np.float64).max
 
 
 def load(out_dir):
-    """A run the CLI (or save) wrote to out_dir, as a Representation. The
-    way back from a device that ran the C on its own: its files, read here
-    with nothing recomputed."""
+    """A run the CLI (or save) wrote, as a Representation; nothing recomputed (e.g. from a device that ran the C alone)."""
     text = open(os.path.join(out_dir, "settings.cfg")).read()
     res = parse_settings(text)
     k = int(res["components"])
@@ -660,10 +566,7 @@ def _read_dict(path, k, max_a):
 
 
 def encode(frames, settings="", rebase="pca"):
-    """Runs the whole stream over frames inside the C and returns a
-    Representation. frames is (n,) for one channel or (n, channels); the
-    channels setting is taken from its shape. settings: dict or text, the C's
-    default for anything not given."""
+    """The whole stream over frames ((n,) or (n, channels)) inside the C, one call per epoch -> Representation."""
     x = np.asarray(frames, dtype=np.float64)
     if x.ndim == 1:
         x = x[:, None]
@@ -675,9 +578,9 @@ def encode(frames, settings="", rebase="pca"):
     else:
         st["channels"] = x.shape[1]
         text = settings_text(st)
-    # flat stays alive until the end: attach does not copy, the C reads it
-    # in place
-    flat = np.ascontiguousarray(x.reshape(-1))
+    flat = np.ascontiguousarray(
+        x.reshape(-1)
+    )  # must stay alive to the end: attach does not copy, the C reads it in place
     with Stream(text, rebase=rebase) as s:
         res = s.settings()
         m_time, stride = int(res["window"]), int(res["stride"])
@@ -689,7 +592,7 @@ def encode(frames, settings="", rebase="pca"):
             raise ValueError("frames do not divide into %d channels" % x.shape[1])
         epochs, n, done = [], 0, ctypes.c_int(0)
         step = _Step()
-        while not done.value:
+        while not done.value:  # run returns at every new epoch, so its dictionary and basis are read before the next
             got = s._L.spartan_stream_run(
                 s._s,
                 words[n:],
@@ -708,17 +611,12 @@ def encode(frames, settings="", rebase="pca"):
                 e["basis"] = s.basis()
                 epochs.append(e)
         text_out = s.settings_text()
-    return Representation(words[:n], resid[:n], window[:n], epochs, text_out)
+        stats = s.stats()  # before the with block frees the C side
+    return Representation(words[:n], resid[:n], window[:n], epochs, text_out, stats)
 
 
 class Encoder:
-    """The stream with its budget chosen on purpose.
-
-    window, components and total_bits are required: a comparison is fair only
-    at an equal bit budget, so no default stands in for it. Every other
-    setting is a keyword with the C's default (lamda for lambda), and rebase
-    picks the design: "pca" (default) or "oja".
-    """
+    """window, components, total_bits required (fair comparison = equal bits); other settings keywords (lamda for lambda)."""
 
     def __init__(self, window, components, total_bits, rebase="pca", **settings):
         self.rebase = rebase
@@ -727,5 +625,4 @@ class Encoder:
         )
 
     def encode(self, frames):
-        """frames (n,) or (n, channels): see encode()."""
         return encode(frames, self.settings, rebase=self.rebase)

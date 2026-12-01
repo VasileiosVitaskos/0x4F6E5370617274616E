@@ -1,26 +1,20 @@
-"""Shared pieces of the benchmark tasks: configurations, datasets, the
-authors' methods, metrics, the results file and the parallel runner.
-
-Every task writes ONE kind of file, results.csv, one row per measured
-number:
-
-    task,dataset,config,method,form,metric,value,seconds,error
-
-so a new method or dataset is new rows, never new columns. The plots read
-these files; nothing is printed for a human to read.
-"""
+"""Shared pieces of the benchmark tasks; results.csv is long format: a new quantity is new rows, never new columns."""
 
 import os
 
-# One BLAS thread per process, set before numpy loads: the datasets already
-# run in parallel, and a fixed summation order gives the same numbers on
-# every run
-for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+# One thread per process, set before numpy/numba load: datasets already run in parallel, and a fixed summation order repeats bit for bit
+for _v in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMBA_NUM_THREADS",
+):
     os.environ.setdefault(_v, "1")
 
 import concurrent.futures
 import csv
 import importlib.util
+import json
 import sys
 import time
 import types
@@ -33,18 +27,17 @@ sys.path.insert(0, ROOT)
 SEED = 0
 
 
-# --------------------------------------------------------------------------
-# configurations
-# --------------------------------------------------------------------------
+# --- configurations ---
 
-# The settings the batch SPARTAN also has, and so the only ones swept: one
-# axis at a time around the center, the axes of the SPARTAN paper's figures
-CENTER = dict(k=8, alpha=4, lam=0.5)
-SWEEP_ALPHA = (2, 4, 8, 16)
-SWEEP_K = (2, 4, 8, 12, 16)
-SWEEP_LAMBDA = (0.1, 0.2, 0.3, 0.5, 0.8, 1.0)
+# (alpha, lambda) a priori. 1-4: smallest lambda in (1/(2R+1), 1/(2R-1)], R = 6 - log2(alpha) room under the 6-bit cap; 5-6: authors' 5.2, 5.4
+PAIRS = ((4, 0.125), (8, 0.17), (16, 0.25), (32, 0.4), (4, 0.5), (4, 0.2))
+UNIFORM_PAIR = (64, 0.4)  # 6 bits everywhere: our DAA is uniform, lambda has no effect
+W_MAIN = (
+    12  # divides by 2, 3 and 4: every SAX variant gives exactly 12 symbols at alpha 4
+)
+W_EXTRA = (4, 8)  # only methods giving exactly w symbols there (TAKES_PART)
 
-# Ours only, fixed a priori. The C's names, as onlinespartan passes them on
+# Ours only, fixed a priori (the C's names). Kept explicit although equal to the C defaults
 OURS_UCR = dict(
     step=0.24,
     basis_average=0.1,
@@ -53,49 +46,75 @@ OURS_UCR = dict(
     freeze_ahead=0.0,
     window_znorm=True,
 )
-# The angle that opens a type 2 epoch [degrees], and the few others the
-# appendix shows. Only ours uses it
-THETA = 35.0
-SWEEP_THETA = (25.0, 30.0, 35.0, 45.0)
+THETAS = (
+    25.0,
+    35.0,
+    45.0,
+)  # [deg] above the Oja noise floor, at most 45 where sin = cos; always passed, the C default is 45
+THETA = 35.0  # [deg] the offline variant
+APPENDIX_THETAS = (20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0)
 
 
-def config(tag, k, alpha, lam, theta=THETA):
-    """One configuration: the tag the results carry, and the numbers.
-    total_bits = k * log2(alpha), the budget every method gets  [bits]."""
-    bits = k * int(round(np.log2(alpha)))
-    return dict(tag=tag, k=k, alpha=alpha, total_bits=bits, lam=lam, theta=theta)
+def config(w, alpha, lam, first_alpha, first_w):
+    """One configuration; first_alpha/first_w mark where methods without lambda (resp. cSAX) run, their result holding for the rest."""
+    return dict(
+        tag="w%d_a%d_l%g" % (w, alpha, lam),
+        k=w,
+        alpha=alpha,
+        total_bits=w * int(round(np.log2(alpha))),
+        lam=lam,
+        first_alpha=first_alpha,
+        first_w=first_w,
+    )
 
 
 def configs(profile):
-    """The configurations a profile runs. quick: the center alone. full: the
-    center, then each axis with the others at the center: alpha, k, lambda
-    (13 configurations with the center), and theta for the appendix."""
-    k, a, lam = CENTER["k"], CENTER["alpha"], CENTER["lam"]
-    out = [config("center", k, a, lam)]
+    """quick: w 12 at (4, 0.5). full: w 12 with the six pairs and alpha 64, then w 4 and 8 with the six pairs (19)."""
     if profile == "quick":
-        return out
-    out += [config("alpha_%d" % v, k, v, lam) for v in SWEEP_ALPHA if v != a]
-    out += [config("k_%d" % v, v, a, lam) for v in SWEEP_K if v != k]
-    out += [config("lambda_%g" % v, k, a, v) for v in SWEEP_LAMBDA if v != lam]
-    out += [config("theta_%g" % v, k, a, lam, v) for v in SWEEP_THETA if v != THETA]
+        return [config(W_MAIN, 4, 0.5, True, True)]
+    grid = [(W_MAIN, a, lam) for a, lam in PAIRS + (UNIFORM_PAIR,)]
+    grid += [(w, a, lam) for w in W_EXTRA for a, lam in PAIRS]
+    out, seen_alpha, seen_w = [], set(), set()
+    for w, a, lam in grid:
+        out.append(config(w, a, lam, (w, a) not in seen_alpha, w not in seen_w))
+        seen_alpha.add((w, a))
+        seen_w.add(w)
     return out
 
 
+# Their word_length counts ALL symbols and is rounded down silently when it does not divide; some alphabets are fixed tables
+TAKES_PART = {
+    "esax": lambda w, a: w % 3 == 0 and a <= 10,  # esax.py:71, table 2..10
+    "1d-sax": lambda w, a: (
+        w % 2 == 0 and a == 4
+    ),  # slope alphabet fixed at 4 (oned_sax.py:44): equal bits only at 4
+    "tfsax": lambda w, a: w % 2 == 0 and a <= 6,  # tfsax.py:75, tables 2..6
+    "sax-dr": lambda w, a: (
+        w % 2 == 0 and a == 4
+    ),  # MINDIST table with key 4 only, built in __init__ (sax_dr.py:76)
+    "sax-vfd": lambda w, a: (
+        w % 4 == 0 and a == 4
+    ),  # same (sax_vfd.py:86); w/4 intervals x 4 kept features
+    "sfa": lambda w, a: w % 2 == 0,  # odd rounded up (sfa_fast.py:254)
+}
+
+
+def takes_part(method, cfg):
+    rule = TAKES_PART.get(method)
+    return rule is None or rule(cfg["k"], cfg["alpha"])
+
+
 def ucr_warmup(n_train, cap=512):
-    """Warm-up and ring for a UCR stream: min(cap, n_train) series, so a
-    small train is all warm-up; the ring holds at least 16."""
+    """(warm-up, ring) = (min(cap, n_train), at least 16): a small train is all warm-up."""
     w = min(cap, n_train)
     return w, max(16, w)
 
 
-# --------------------------------------------------------------------------
-# datasets
-# --------------------------------------------------------------------------
+# --- datasets ---
 
 
 def _load_file(path, name):
-    """A Python file loaded as a module by its path, without importing the
-    package around it."""
+    """A file loaded as a module by path, without importing its package."""
     if not os.path.exists(path):
         sys.exit("cannot find %s: pass --spartan-repo" % path)
     spec = importlib.util.spec_from_file_location(name, path)
@@ -108,25 +127,18 @@ _THEIRS = {}
 
 
 def theirs(repo):
-    """The authors' code this benchmark uses, loaded once per process:
-    SPARTAN (the class), dataset (create_numpy_dataset) and dist
-    (euclidean_vectorized, spartan_pca_mindist)."""
+    """Their dataset loader and distance_vectorized, once per process; also puts their repo on sys.path for the classifiers."""
     repo = os.path.expanduser(repo)
     if repo in _THEIRS:
         return _THEIRS[repo]
     sys.path.insert(0, repo)
-    # dataset.py imports strtobool from distutils, gone in Python 3.12, and
-    # never calls it on this path: a stand-in only when the module is missing
+    # dataset.py imports distutils.strtobool (gone in 3.12) and never calls it here: stand-in only when missing
     if importlib.util.find_spec("distutils") is None:
         du, duu = types.ModuleType("distutils"), types.ModuleType("distutils.util")
         duu.strtobool = lambda v: str(v).lower() in ("y", "yes", "t", "true", "on", "1")
         du.util = duu
         sys.modules["distutils"], sys.modules["distutils.util"] = du, duu
     t = types.SimpleNamespace(
-        SPARTAN=_load_file(
-            os.path.join(repo, "TSB_Symbolic", "symbolic", "spartan", "spartan.py"),
-            "their_spartan",
-        ).SPARTAN,
         dataset=_load_file(
             os.path.join(repo, "benchmark", "util", "dataset.py"), "their_dataset"
         ),
@@ -140,7 +152,6 @@ def theirs(repo):
 
 
 def ucr_names(ucr_dir, only=None):
-    """The dataset folders of the archive, sorted; only: a subset by name."""
     names = sorted(
         d for d in os.listdir(ucr_dir) if os.path.isdir(os.path.join(ucr_dir, d))
     )
@@ -148,11 +159,7 @@ def ucr_names(ucr_dir, only=None):
 
 
 def load_ucr(ucr_dir, name, repo):
-    """Train and test as their eval scripts prepare them: their loader (equal
-    length, gaps filled), then every series z-normed by its own mean and
-    spread, a zero spread replaced by 1.
-    Returns (X_tr, y_tr, X_te, y_te), or None when the files are missing or
-    gaps remain."""
+    """(X_tr, y_tr, X_te, y_te) as their eval scripts prepare them (z-norm per series, eval_classfication.py:31-39), None if missing or gaps."""
     if not os.path.exists(os.path.join(ucr_dir, name, name + "_TRAIN.ts")):
         return None
     X_tr, y_tr, X_te, y_te = theirs(repo).dataset.create_numpy_dataset(
@@ -165,18 +172,14 @@ def load_ucr(ucr_dir, name, repo):
 
     def z(X):
         s = X.std(axis=1, keepdims=True)
-        s[s == 0] = 1
+        s[s == 0] = 1  # constant series: theirs does the same
         return (X - X.mean(axis=1, keepdims=True)) / s
 
     return z(X_tr), np.asarray(y_tr), z(X_te), np.asarray(y_te)
 
 
 def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
-    """The order the online method sees a UCR dataset in: a warm-up drawn
-    from train, every class in proportion, then all of train shuffled, then
-    test. The warm-up series appear again in train: the warm-up only fits
-    the first basis, and gets no words.
-    Returns (stream (warmup + n_tr + n_te, m), X_tr, y_tr in stream order)."""
+    """(stream, X_tr, y_tr in stream order): warm-up drawn from train by class, then train shuffled, then test."""
     rng = np.random.default_rng(seed)
     perm = rng.permutation(len(X_tr))
     X_tr, y_tr = X_tr[perm], y_tr[perm]
@@ -186,56 +189,58 @@ def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
         chosen = []
         for c in np.unique(y_tr):
             ix = np.flatnonzero(y_tr == c)
-            take = max(1, int(round(warmup * len(ix) / len(y_tr))))
-            chosen.extend(ix[:take])
-        chosen = np.array(chosen[:warmup], dtype=int)
-        if len(chosen) < warmup:
+            chosen.extend(ix[: max(1, int(round(warmup * len(ix) / len(y_tr))))])
+        chosen = np.array(
+            chosen[:warmup], dtype=int
+        )  # rounding can overshoot: cut back
+        if len(chosen) < warmup:  # or undershoot: fill from the rest
             rest = np.setdiff1d(np.arange(len(X_tr)), chosen)
             chosen = np.concatenate([chosen, rest[: warmup - len(chosen)]])
         rng.shuffle(chosen)
         X_warm = X_tr[chosen]
+    # warm-up series appear again in train: the warm-up fits the first basis and gets no words
     return np.vstack([X_warm, X_tr, X_te]), X_tr, y_tr
 
 
-# --------------------------------------------------------------------------
-# the authors' methods
-# --------------------------------------------------------------------------
+# --- the authors' methods ---
+
+
+def their_config(repo, path, cfg):
+    """Their JSON config (benchmark/configs/<path>) with only alphabet and word length from cfg."""
+    with open(os.path.join(repo, "benchmark", "configs", path)) as f:
+        kw = json.load(f)
+    kw.update(alphabet_size=cfg["alpha"], word_length=cfg["k"])
+    return kw
 
 
 def spartan_fit(repo, X, cfg):
-    """Their SPARTAN fitted on X with the configuration's budget, as their
-    eval scripts call it. Returns the fitted object."""
-    sp = theirs(repo).SPARTAN(
-        alphabet_size=cfg["alpha"],
-        word_length=cfg["k"],
-        window_size=0,
-        binning_method="equi-depth",
-        assignment_policy="DAA",
-        bit_budget=cfg["total_bits"],
-        lamda=cfg["lam"],
-        pca_solver="full",
-    )
-    sp.fit(X)
-    return sp
+    """Their SPARTANClassifier fitted on X: spartan_single_pattern.json, cfg's alpha/w/lambda, pca_solver 'full'."""
+    theirs(repo)
+    cls = importlib.import_module(
+        "TSB_Symbolic.onennclassifier.spartan_classifier"
+    ).SPARTANClassifier
+    kw = their_config(repo, "spartan_single_pattern.json", cfg)
+    # 'auto' turns randomized and unseeded on large data (spartan.py:49); bit_budget left out: DAA sets int(log2(alpha)*w) itself (spartan.py:124)
+    kw.update(lamda=cfg["lam"], pca_solver="full")
+    clf = cls(**kw)
+    clf.fit(X)
+    return clf
 
 
-def spartan_words(sp, X):
-    """The words of X under the fitted SPARTAN sp, (len(X), k) ints."""
-    return sp.transform(X).astype(int)
+def spartan_words(clf, X):
+    """(len(X), k) words; normalised by the fit set's global mean/std first, as its predict does (spartan_classifier.py:51-55)."""
+    return clf.spartan.transform((X - clf._mean) / clf._std).astype(int)
 
 
-def spartan_mindist(repo, sp, Wq, Wc, rows=100):
-    """Their spartan_pca_mindist between words Wq and Wc of the fitted sp,
-    in blocks of rows queries. (len(Wq), len(Wc))."""
-    mdb = [np.asarray(b, dtype=float) for b in sp.mindist_breakpoints]
+def spartan_mindist(repo, clf, Wq, Wc, rows=100):
+    """Their spartan_pca_mindist, in blocks of rows queries."""
+    mdb = [np.asarray(b, dtype=float) for b in clf.spartan.mindist_breakpoints]
     f = theirs(repo).dist.spartan_pca_mindist
     return np.vstack([f(Wq[i : i + rows], Wc, mdb) for i in range(0, len(Wq), rows)])
 
 
 def symbolic_l1(Wq, Wc, rows=100):
-    """The symbolic L1 between two sets of words of ONE dictionary:
-    sum_j |a_j - b_j| on the letters as integers, in blocks of rows queries.
-    (len(Wq), len(Wc))."""
+    """sum_j |a_j - b_j| on letter indices; meaningful only within ONE dictionary."""
     out = np.empty((len(Wq), len(Wc)))
     for i in range(0, len(Wq), rows):
         out[i : i + rows] = np.abs(Wq[i : i + rows, None, :] - Wc[None, :, :]).sum(
@@ -244,8 +249,7 @@ def symbolic_l1(Wq, Wc, rows=100):
     return out
 
 
-# Their symbolic classifiers (TSB_Symbolic/onennclassifier), by the method
-# names our results carry: (module, class)
+# Their classifiers (TSB_Symbolic/onennclassifier) by our method names: (module, class)
 THEIR_CLASSIFIERS = {
     "sax": ("sax_classifier", "SAXDictionaryClassifier"),
     "sfa": ("sfa_classifier", "SFADictionaryClassifier"),
@@ -258,71 +262,116 @@ THEIR_CLASSIFIERS = {
 
 
 def _train_only(vfd_class):
-    """SAX-VFD choosing its features from train alone. Theirs
-    (_opt_feat_vec) draws series from the TEST set, with an unseeded
-    np.random; here the two sets it compares are two halves of train, drawn
-    with SEED, and np.random is seeded the same way."""
+    """SAX-VFD selecting features from two seeded halves of train; theirs draws from TEST, unseeded (_opt_feat_vec)."""
 
     class TrainOnly(vfd_class):
         def _opt_feat_vec(self):
+            if hasattr(
+                self, "_feats"
+            ):  # predict calls this on every block: select once
+                return self._feats
             train, test = self.train_data, self.test_data
             idx = np.random.default_rng(SEED).permutation(len(train))
             half = len(idx) // 2
             self.train_data, self.test_data = train[idx[:half]], train[idx[half:]]
             np.random.seed(SEED)
-            feats = super()._opt_feat_vec()
+            self._feats = super()._opt_feat_vec()
             self.train_data, self.test_data = train, test
-            return feats
+            return self._feats
 
     return TrainOnly
 
 
+# The JSON each (method, metric) starts from: L1 from their classification runs (5.1, 5.2), bounds from their ablation 5.7
+THEIR_CONFIGS = {
+    ("sax", "symbolic_l1"): "sax_single_pattern.json",
+    ("sax", "sax_mindist"): "ablation_dist/sax_mindist.json",
+    ("sfa", "symbolic_l1"): "sfa_single_pattern.json",
+    ("esax", "symbolic_l1"): "saxvariant_single_pattern_constrained.json",
+    ("1d-sax", "symbolic_l1"): "saxvariant_single_pattern_constrained.json",
+    ("tfsax", "symbolic_l1"): "saxvariant_single_pattern_constrained.json",
+    ("sax-vfd", "symbolic_l1"): "saxvariant_single_pattern_constrained.json",
+    ("sax-dr", "symbolic_l1"): "ablation_dist/sax_dr_symbolicl1.json",
+}
+
+
+def _rows_for(n_ref, w, budget=2**28):
+    """Queries per block so their (rows, n_ref, w) float64 temporary stays under budget bytes."""
+    return max(1, budget // (8 * max(1, n_ref) * max(1, w)))
+
+
 def their_distances(repo, method, cfg, metric, X_tr, y_tr, X_te):
-    """Their classifier `method` fitted on train and asked about test, with
-    the configuration's word length and alphabet, single pattern (the whole
-    series, window_size 0). Returns the (n_te, n_tr) distance matrix it
-    built under `metric`, one of the metric names their classifier knows
-    ('sax_mindist', 'sfa_mindist', 'symbolic_l1', ...)."""
-    theirs(repo)  # their repo on sys.path, for the package imports below
+    """(n_te, n_tr) from their classifier built from THEIR_CONFIGS; SFA's bound goes to sfa_mindist."""
+    if (method, metric) == ("sfa", "sfa_mindist"):
+        return sfa_mindist(repo, cfg, X_tr, X_te)
+    theirs(repo)
     module, name = THEIR_CLASSIFIERS[method]
     cls = getattr(
         importlib.import_module("TSB_Symbolic.onennclassifier." + module), name
     )
     if method == "sax-vfd":
         cls = _train_only(cls)
-    clf = cls(
-        word_length=cfg["k"], alphabet_size=cfg["alpha"], window_size=0, metric=metric
-    )
+    clf = cls(**their_config(repo, THEIR_CONFIGS[method, metric], cfg))
     clf.fit(X_tr, y_tr)
-    clf.predict(X_te)
-    return np.asarray(clf.pred_dist_mat, dtype=float)
+    if method == "sax":
+        # alpha > 10 gives a numpy array (sax.py:204), so `[float_min] + breakpoints` (sax_classifier.py:84) ADDS instead of prepending
+        clf.breakpoints = list(clf.breakpoints)
+    # predict builds a (queries, n_tr, w) temporary at once: fed in blocks, same numbers, bounded memory
+    rows, out = _rows_for(len(X_tr), cfg["k"]), []
+    for i in range(0, len(X_te), rows):
+        clf.predict(X_te[i : i + rows])
+        out.append(np.asarray(clf.pred_dist_mat, dtype=float))
+    return np.vstack(out)
+
+
+def sfa_mindist(repo, cfg, X_tr, X_te):
+    """SFA's bound as their TLB code computes it (eval_tlb.py:155-172, 243-248): SFAWhole defaults, cfg's alpha/w, fitted on train."""
+    # not the classifier's 'sfa_mindist': it raises to the power sqrt(2) (sfa_classifier.py:251) and its SFA does not bound even undone
+    theirs(repo)
+    SFAWhole = importlib.import_module("TSB_Symbolic.symbolic.sfa.sfa_whole").SFAWhole
+    sfa = SFAWhole(word_length=cfg["k"], alphabet_size=cfg["alpha"])
+    W_tr, _ = sfa.fit_transform(X_tr, None)
+    W_te, _ = sfa.transform(X_te, None)
+    return sfa_distance(
+        np.asarray(W_te), np.asarray(W_tr), np.asarray(sfa.breakpoints, dtype=float)
+    )
+
+
+def sfa_distance(Wq, Wc, bp, rows=100):
+    """Their univariate_sfa_distance vectorised: gap_i = bp[i, max-1] - bp[i, min] if |a_i - b_i| > 1, MINDIST = sqrt(2 * sum gap_i^2)."""
+    pos = np.arange(Wq.shape[1])
+    out = []
+    for s in range(0, len(Wq), rows):
+        a, b = Wq[s : s + rows, None, :], Wc[None, :, :]
+        hi, lo = np.maximum(a, b), np.minimum(a, b)
+        # max(hi-1, 0) only keeps the index legal where the gap is masked to 0 anyway
+        gap = np.where(
+            np.abs(a - b) <= 1, 0.0, bp[pos, np.maximum(hi - 1, 0)] - bp[pos, lo]
+        )
+        out.append(np.sqrt(2.0 * np.sum(gap * gap, axis=2)))
+    return np.vstack(out)
 
 
 def euclidean(repo, Xq, Xc, rows=100):
-    """Their euclidean_vectorized in blocks of rows queries."""
+    """Their euclidean_vectorized, in blocks of rows queries."""
     f = theirs(repo).dist.euclidean_vectorized
     return np.vstack([f(Xq[i : i + rows], Xc) for i in range(0, len(Xq), rows)])
 
 
-# --------------------------------------------------------------------------
-# metrics
-# --------------------------------------------------------------------------
+# --- metrics ---
 
 
 def knn1(D, y_ref, y_query):
-    """1-NN accuracy: each query (row of D) takes the label of its nearest
-    reference (column). Ties go to the first column, as numpy's argmin."""
+    """1-NN accuracy; ties go to the first column (np.argmin), so the train order decides them."""
     return float(np.mean(y_ref[np.argmin(D, axis=1)] == y_query))
 
 
 def violations(LB, ED, tol=1e-9):
-    """Pairs where a lower bound exceeds the true distance (must be 0)."""
+    """Pairs whose bound exceeds the true distance (must be 0); tol absorbs rounding."""
     return int(np.sum(LB > ED * (1.0 + tol) + tol))
 
 
-# --------------------------------------------------------------------------
-# the results file
-# --------------------------------------------------------------------------
+# --- the results file ---
 
 COLUMNS = (
     "task",
@@ -340,7 +389,6 @@ COLUMNS = (
 def row(
     task, dataset, cfg, method="", form="", metric="", value="", seconds=0.0, error=""
 ):
-    """One results row. cfg: a configuration dict or its tag."""
     tag = cfg["tag"] if isinstance(cfg, dict) else cfg
     return dict(
         task=task,
@@ -356,16 +404,15 @@ def row(
 
 
 def results_path(out_dir, shard):
-    """results.csv, or results_<i>_of_<N>.csv for a shard, so that jobs on a
-    cluster never write the same file."""
+    """results.csv, or results_<i>_of_<N>.csv so cluster jobs never share a file."""
     i, n = shard
-    name = "results.csv" if n == 1 else "results_%d_of_%d.csv" % (i, n)
-    return os.path.join(out_dir, name)
+    return os.path.join(
+        out_dir, "results.csv" if n == 1 else "results_%d_of_%d.csv" % (i, n)
+    )
 
 
 def done_keys(path):
-    """(task, dataset, config) already in a results file: a dataset is
-    written whole or not at all, so these are finished."""
+    """(task, dataset, config) already written: a job's rows are appended all at once, so these are finished."""
     if not os.path.exists(path):
         return set()
     with open(path) as f:
@@ -373,7 +420,6 @@ def done_keys(path):
 
 
 def append_rows(path, rows):
-    """Appends rows, the header first when the file is new."""
     new = not os.path.exists(path)
     with open(path, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS)
@@ -382,9 +428,7 @@ def append_rows(path, rows):
         w.writerows(rows)
 
 
-# --------------------------------------------------------------------------
-# the runner
-# --------------------------------------------------------------------------
+# --- the runner ---
 
 
 def shard_of(text):
@@ -396,9 +440,7 @@ def shard_of(text):
 
 
 def from_env(name):
-    """argparse keywords for a folder flag: the environment variable `name`
-    as its default when it is set (export it once, e.g. in ~/.bashrc), and
-    a required flag when it is not."""
+    """argparse keywords: $name as default when set, otherwise a required flag."""
     value = os.environ.get(name)
     return dict(
         default=os.path.expanduser(value) if value else None,
@@ -408,7 +450,6 @@ def from_env(name):
 
 
 def add_common_args(ap):
-    """The flags every task takes."""
     ap.add_argument("--spartan-repo", **from_env("SPARTAN_REPO"))
     ap.add_argument("--out", required=True, help="folder for results.csv")
     ap.add_argument("--profile", choices=("quick", "full"), default="quick")
@@ -418,21 +459,17 @@ def add_common_args(ap):
         "--shard",
         type=shard_of,
         default=(1, 1),
-        help="i/N: this job runs every N-th dataset from the i-th",
+        help="i/N: every N-th dataset from the i-th",
     )
 
 
 def _quiet():
-    """A worker's prints go nowhere (their classifiers print shapes): the
-    terminal keeps the one progress line."""
+    """Workers print nothing (their classifiers print shapes): the terminal keeps the one progress line."""
     sys.stdout = open(os.devnull, "w")
 
 
 def run(task, jobs, worker, path, workers):
-    """Runs worker(job) for every job in parallel and appends the rows each
-    returns to path. A job is (dataset, ...); a worker that raises becomes a
-    single error row, and the others go on. Prints one progress line.
-    Returns the number of datasets that ended in an error."""
+    """worker(job) in parallel, rows appended as jobs finish; a raising job becomes one error row. Returns jobs with errors."""
     errors, n = 0, len(jobs)
     with concurrent.futures.ProcessPoolExecutor(
         max_workers=workers, initializer=_quiet
@@ -442,7 +479,7 @@ def run(task, jobs, worker, path, workers):
             job = futs[fut]
             try:
                 rows = fut.result()
-            except Exception as exc:  # one dataset's failure is a row
+            except Exception as exc:
                 rows = [
                     row(
                         task, job[0], job[1], error="%s: %s" % (type(exc).__name__, exc)
@@ -452,13 +489,12 @@ def run(task, jobs, worker, path, workers):
             append_rows(path, rows)
             sys.stdout.write("\r%s  [%4d/%d] %-40s" % (task, i, n, job[0]))
             sys.stdout.flush()
-    print("\rdone   %s   %d datasets, %d errors%s" % (path, n, errors, " " * 20))
+    print("\rdone   %s   %d jobs, %d with errors%s" % (path, n, errors, " " * 20))
     return errors
 
 
 def run_task(task, names, cfgs, worker, args):
-    """Every (dataset, configuration) of this shard that results.csv does not
-    have yet, through worker((name, cfg, args)) in parallel."""
+    """Every (dataset, configuration) of this shard not yet in results.csv, through worker((name, cfg, args))."""
     os.makedirs(args.out, exist_ok=True)
     path = results_path(args.out, args.shard)
     i, n = args.shard
@@ -473,6 +509,6 @@ def run_task(task, names, cfgs, worker, args):
 
 
 def timer():
-    """Seconds since the call, for the seconds column."""
+    """Seconds since the call."""
     t0 = time.perf_counter()
     return lambda: time.perf_counter() - t0
