@@ -198,12 +198,14 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
   double* gap2 = calloc((size_t)n_epochs * per_epoch, sizeof(double));
   double* maps = boxes ? malloc(ee * k * k * sizeof(double)) : NULL;
   double* sins = boxes ? malloc(ee * sizeof(double)) : NULL;
+  double* axis_sins = boxes ? malloc(ee * k * sizeof(double)) : NULL;
   signed char* mok = boxes ? calloc(ee, 1) : NULL; /* 1 usable, 0 refused */
   double* scratch = malloc((size_t)(2 * k * k + k) * sizeof(double));
   double* rot = malloc((size_t)k * k * sizeof(double));
   double* y = malloc((size_t)k * sizeof(double));
   int rc = 0;
-  if (!gap2 || !scratch || !rot || !y || (boxes && (!maps || !sins || !mok)))
+  if (!gap2 || !scratch || !rot || !y ||
+      (boxes && (!maps || !sins || !axis_sins || !mok)))
     rc = -3;
   if (rc == 0)
     rc = side_prepare(&q, nq, wq, eq, resq, xq_use, boxes, d, m_time, k,
@@ -234,6 +236,17 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
       OjaPCA from = {(double*)&bases[(size_t)en * k * m], NULL, k, m};
       mok[pe] = epoch_map(&to, &from, scratch, &maps[pe * k * k], rot,
                           &sins[pe]) == 0;
+      const double* M = &maps[pe * k * k];
+      if (mok[pe]) {
+        for (int i = 0; i < k; i++) {
+          double sum = 0.0;
+          for (int j = 0; j < k; j++) {
+            double v = M[i * k + j];
+            sum += v * v;
+          }
+          axis_sins[pe * k + i] = sqrt(sum < 1.0 ? 1.0 - sum : 0.0);
+        }
+      }
     }
 
   for (long i = 0; rc == 0 && i < nq; i++) {
@@ -295,7 +308,8 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
         L->cdone[cell] = 1;
       }
       *o = cross_epoch_mindist(&L->clo[cell * k], &L->chi[cell * k],
-                               &E->lo[r * k], &E->hi[r * k], k, sins[pe], rr);
+                               &E->lo[r * k], &E->hi[r * k], &axis_sins[pe * k],
+                               k, sins[pe], rr);
     }
   }
   side_free(&q);
@@ -303,6 +317,7 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
   free(gap2);
   free(maps);
   free(sins);
+  free(axis_sins);
   free(mok);
   free(scratch);
   free(rot);
