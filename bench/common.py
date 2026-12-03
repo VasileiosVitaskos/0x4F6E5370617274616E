@@ -327,7 +327,11 @@ def their_model(repo, method, cfg, metric, X_tr, y_tr):
     )
     if method == "sax-vfd":
         cls = _train_only(cls)
-    clf = cls(**their_config(repo, THEIR_CONFIGS[method, metric], cfg))
+    kw = their_config(repo, THEIR_CONFIGS[method, metric], cfg)
+    if method == "sfa":
+        # its default n_jobs -1 asks numba for cpu_count threads (sfa_classifier.py:161-167), which raises under NUMBA_NUM_THREADS=1
+        kw["n_jobs"] = 1
+    clf = cls(**kw)
     clf.fit(X_tr, y_tr)
     if method == "sax":
         # alpha > 10 gives a numpy array (sax.py:204), so `[float_min] + breakpoints` (sax_classifier.py:84) ADDS instead of prepending
