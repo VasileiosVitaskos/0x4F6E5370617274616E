@@ -18,4 +18,9 @@ tests/golden/_run/
 
 # experiment results and scratch
 out/
+/res/
+
+# datasets and the authors' repo, kept inside the repo but never committed
+/data/
+/external/
 scratch/

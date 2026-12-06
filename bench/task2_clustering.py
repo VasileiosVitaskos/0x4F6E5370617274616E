@@ -331,7 +331,13 @@ def main():
         for d in common.ucr_names(args.ucr_dir, args.datasets)
         if args.n_min <= ucr_size(args.ucr_dir, d) <= hi
     ]
-    common.run_task(TASK, names, common.configs(args.profile), evaluate, args)
+    # quick runs the authors' clustering pair (5.4), the one plots_task2 reads, not task 1's classification pair
+    cfgs = (
+        common.configs("full")
+        if args.profile == "full"
+        else [common.config(common.W_MAIN, 4, 0.2, True, True)]
+    )
+    common.run_task(TASK, names, cfgs, evaluate, args)
     return 0
 
 

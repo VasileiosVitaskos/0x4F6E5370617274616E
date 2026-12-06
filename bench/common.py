@@ -13,8 +13,11 @@ for _v in (
 
 import concurrent.futures
 import csv
+import fcntl
+import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import time
 import types
@@ -187,18 +190,14 @@ def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
         X_warm = X_tr.copy()
     else:
         cls, counts = np.unique(y_tr, return_counts=True)
-        take = np.full(
-            len(cls), int(warmup >= len(cls))
-        )  # one per class first, when there is room for it
+        take = np.full(len(cls), int(warmup >= len(cls)))  # one per class first, when there is room for it
         left = warmup - take.sum()
         # the rest in proportion, largest remainder: sums to warmup exactly and no class can be cut off
         quota = left * (counts - take) / (counts - take).sum()
         extra = np.floor(quota).astype(int)
         extra[np.argsort(-(quota - extra), kind="stable")[: left - extra.sum()]] += 1
         take += extra
-        chosen = np.concatenate(
-            [np.flatnonzero(y_tr == c)[:t] for c, t in zip(cls, take)]
-        )
+        chosen = np.concatenate([np.flatnonzero(y_tr == c)[:t] for c, t in zip(cls, take)])
         rng.shuffle(chosen)
         X_warm = X_tr[chosen]
     # warm-up series appear again in train: the warm-up fits the first basis and gets no words
@@ -349,18 +348,21 @@ def their_model(repo, method, cfg, metric, X_tr, y_tr):
     return dist
 
 
-def sfa_model(repo, cfg, X_tr):
-    """SFA's bound as their TLB code computes it (eval_tlb.py:155-172, 243-248): SFAWhole defaults, cfg's alpha/w, fitted on X_tr."""
-    # not the classifier's 'sfa_mindist': it raises to the power sqrt(2) (sfa_classifier.py:251) and its SFA does not bound even undone
+def sfa_fit(repo, cfg, X_fit):
+    """SFAWhole with their defaults and cfg's alpha/w, fitted on X_fit -> (words of any set, words of X_fit, breakpoints)."""
     theirs(repo)
     SFAWhole = importlib.import_module("TSB_Symbolic.symbolic.sfa.sfa_whole").SFAWhole
     sfa = SFAWhole(word_length=cfg["k"], alphabet_size=cfg["alpha"])
-    W_tr = np.asarray(sfa.fit_transform(X_tr, None)[0]).reshape(len(X_tr), -1)
-    bp = np.asarray(sfa.breakpoints, dtype=float)
+    W_fit = np.asarray(sfa.fit_transform(X_fit, None)[0]).reshape(len(X_fit), -1)
     # transform works series by series (DFT then the fitted bins), so a block gets the words the whole set would; reshape undoes its squeeze()
-    return lambda Xq: sfa_distance(
-        np.asarray(sfa.transform(Xq, None)[0]).reshape(len(Xq), -1), W_tr, bp
-    )
+    return (lambda X: np.asarray(sfa.transform(X, None)[0]).reshape(len(X), -1)), W_fit, np.asarray(sfa.breakpoints, dtype=float)
+
+
+def sfa_model(repo, cfg, X_tr):
+    """SFA's bound as their TLB code computes it (eval_tlb.py:155-172, 243-248): SFAWhole defaults, cfg's alpha/w, fitted on X_tr."""
+    # not the classifier's 'sfa_mindist': it raises to the power sqrt(2) (sfa_classifier.py:251) and its SFA does not bound even undone
+    words, W_tr, bp = sfa_fit(repo, cfg, X_tr)
+    return lambda Xq: sfa_distance(words(Xq), W_tr, bp)
 
 
 def sfa_distance(Wq, Wc, bp, rows=100):
@@ -381,10 +383,38 @@ def sfa_distance(Wq, Wc, bp, rows=100):
 def euclidean(repo, Xq, Xc):
     """Their euclidean_vectorized, in memory-bounded blocks of queries (same numbers: rows are independent)."""
     f = theirs(repo).dist.euclidean_vectorized
-    rows = _rows_for(
-        len(Xc), Xq.shape[1]
-    )  # it builds a (rows, n_c, m) temporary: 100 rows of long series ran into GBs
+    rows = _rows_for(len(Xc), Xq.shape[1])  # it builds a (rows, n_c, m) temporary: 100 rows of long series ran into GBs
     return np.vstack([f(Xq[i : i + rows], Xc) for i in range(0, len(Xq), rows)])
+
+
+def their_knn(repo, X, metric, k):
+    """Their anomaly KNN (method 'largest'): each row's distance to its k-th other row."""
+    theirs(repo)
+    KNN = importlib.import_module("benchmark.anomaly_detection.knn").KNN
+    return np.asarray(KNN(n_neighbors=k, method="largest", n_jobs=1, metric=metric).fit(X).decision_scores_, dtype=float)
+
+
+def their_anomaly_metrics(repo, score, label, window):
+    """VUS through their generate_curve (Python, as get_metrics: metrics.py:29) with buffer 2 * window; AUCs as the sklearn calls theirs makes."""
+    from sklearn.metrics import average_precision_score, roc_auc_score
+
+    theirs(repo)
+    bm = importlib.import_module("benchmark.anomaly_detection.evaluation.basic_metrics")
+    vus_roc, vus_pr = bm.generate_curve(label, score, 2 * window)[6:8]
+    return dict(vus_pr=float(vus_pr), vus_roc=float(vus_roc), auc_pr=float(average_precision_score(label, score)),
+                auc_roc=float(roc_auc_score(label, score)))
+
+
+def their_anomaly_words(repo, method, cfg, X):
+    """SAX or SFA words of the windows X, each window one instance, with sax_anomaly.json (the SFA run uses it too: Section5_5_run_anomaly.sh)."""
+    theirs(repo)
+    module, name = THEIR_CLASSIFIERS[method]
+    cls = getattr(importlib.import_module("TSB_Symbolic.onennclassifier." + module), name)
+    kw = their_config(repo, "sax_anomaly.json", cfg)
+    if method == "sfa":
+        kw["n_jobs"] = 1
+    clf = cls(**kw).fit(X, np.zeros(len(X)))
+    return np.asarray(clf.train_words_bps if method == "sax" else clf.train_word_indices)[:, 0, :].astype(np.int64)
 
 
 # --- metrics ---
@@ -449,12 +479,19 @@ def done_keys(path):
 
 
 def append_rows(path, rows):
+    """A job's rows in one write, flushed to disk: a crash loses a whole job or nothing."""
+    import io
+
     new = not os.path.exists(path)
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=COLUMNS)
+    if new:
+        w.writeheader()
+    w.writerows(rows)
     with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS)
-        if new:
-            w.writeheader()
-        w.writerows(rows)
+        f.write(buf.getvalue())
+        f.flush()
+        os.fsync(f.fileno())
 
 
 # --- the runner ---
@@ -522,10 +559,66 @@ def run(task, jobs, worker, path, workers):
     return errors
 
 
+def _git(path):
+    """Commit of the checkout at path, plus a hash of the uncommitted changes to tracked files, 'unknown' without git."""
+    try:
+        head = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        diff = subprocess.run(["git", "-C", path, "diff", "HEAD"], capture_output=True, check=True).stdout
+        return head + ("+dirty:" + hashlib.sha256(diff).hexdigest()[:12] if diff else "")  # two different edits never look alike
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def _sha(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()[:16]
+
+
+def provenance(args):
+    """What produced these results: our commit, theirs, and the two C libraries actually loaded."""
+    import onlinespartan as osp
+
+    out = dict(ours=_git(ROOT), libs={k: _sha(v) for k, v in sorted(osp.LIBS.items()) if os.path.exists(v)})
+    if getattr(args, "spartan_repo", None):
+        out["theirs"] = _git(os.path.expanduser(args.spartan_repo))
+    return out
+
+
+def guard_out(args):
+    """One folder, one code version: provenance.json is written once; later runs into the folder must match it."""
+    path = os.path.join(args.out, "provenance.json")
+    now = provenance(args)
+    if os.path.exists(path):
+        with open(path) as f:
+            then = json.load(f)
+        if then != now:
+            sys.exit("%s holds results of other code:\n  then %s\n  now  %s\nrun into a new --out folder" % (args.out, then, now))
+    else:
+        with open(path, "w") as f:
+            json.dump(now, f, indent=1)
+
+
+def _trim_partial(path):
+    """Drops a last line cut short by a killed run, so resume neither misreads it nor glues new rows to it."""
+    if not os.path.exists(path):
+        return
+    with open(path, "rb+") as f:
+        data = f.read()
+        if data and not data.endswith(b"\n"):
+            f.truncate(data.rfind(b"\n") + 1)
+
+
 def run_task(task, names, cfgs, worker, args):
     """Every (dataset, configuration) of this shard not yet in results.csv, through worker((name, cfg, args))."""
     os.makedirs(args.out, exist_ok=True)
     path = results_path(args.out, args.shard)
+    lock = open(path + ".lock", "w")  # held to the end: a second run on the same file stops here instead of mixing rows
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("another run is writing %s" % path)
+    guard_out(args)
+    _trim_partial(path)
     i, n = args.shard
     done = done_keys(path)
     jobs = [
