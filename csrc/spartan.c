@@ -222,9 +222,20 @@ int oja_init(OjaPCA *p, int k, int m) {
     return -1;
   }
 
-  /* Start each direction on a different axis. All-zero would never move. */
-  for (int j = 0; j < k; j++)
-    p->v[j * m + j] = 1.0;
+  /* Start from k dense directions, pseudo-random with a fixed seed, made
+   orthonormal. An axis start is blind to data that lives off its k axes:
+   there V C = 0 and neither Oja nor warm_pca ever moves. A dense start
+   sees every direction; the fixed seed makes every run the same. */
+  unsigned long long s = 0x9E3779B97F4A7C15ULL; /* the seed */
+  for (int i = 0; i < k * m; i++) {
+    s ^= s << 13; /* xorshift64: a cheap, fixed sequence of 64-bit numbers */
+    s ^= s >> 7;
+    s ^= s << 17;
+    p->v[i] = (double)(s >> 11) / 9007199254740992.0 -
+              0.5; /* top 53 bits / 2^53: uniform in [-0.5, 0.5) */
+  }
+  gram_schmidt(p); /* declared in spartan.h, so callable here although defined
+                      further down */
 
   return 0;
 }
