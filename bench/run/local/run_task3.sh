@@ -10,6 +10,12 @@ step "task 3a  the flat NASA series"
 $PY bench/task3a_anomaly.py --archive tsb-uad --tsb-dir "$TSB_DIR" --stride 25 --out res/local/t3a_flat --workers "$W" \
   --datasets NASA-SMAP/A-1.test.out NASA-MSL/D-14.test.out
 RESULTS="res/local/t3a_uad_s25/results_1_of_40.csv res/local/t3a_flat/results.csv"
+if [[ ${PROFILE:-quick} == full ]]; then  # the stride-1 code path of the cluster, on the two short series
+  step "task 3a  the flat NASA series at stride 1"
+  $PY bench/task3a_anomaly.py --archive tsb-uad --tsb-dir "$TSB_DIR" --stride 1 --out res/local/t3a_uad_s1 --workers "$W" \
+    --datasets NASA-SMAP/A-1.test.out NASA-MSL/D-14.test.out
+  RESULTS="$RESULTS res/local/t3a_uad_s1/results.csv"
+fi
 if [[ -n "${TSB_AD_U:-}" ]]; then
   need TSB_AD_U
   step "task 3a  TSB-AD-U, stride 25, shard 1/20"
