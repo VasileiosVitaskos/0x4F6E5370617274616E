@@ -2,14 +2,12 @@
 """Task 3a: univariate anomaly detection (TSB-UAD, TSB-AD-U), KNN on the words of strided windows."""
 
 import argparse
-import importlib
 import os
 import re
 import sys
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import MinMaxScaler
 
@@ -18,33 +16,13 @@ import common  # noqa: E402
 import onlinespartan as osp  # noqa: E402
 
 TASK = "task3a"
-WINDOW, W, ALPHA, LAM = (
-    100,
-    16,
-    16,
-    0.5,
-)  # the authors' anomaly setting (configs/spartan_anomaly.json)
+WINDOW, W, ALPHA, LAM = 100, 16, 16, 0.5  # the authors' anomaly setting (configs/spartan_anomaly.json)
 K_NN = 50  # neighbours, 'largest' (eval_anomaly.py:121)
 MAX_LEN = 10**6  # longer series are skipped (main.py:117)
 TSB_UAD = (
-    "Occupancy",
-    "SensorScope",
-    "SMD",
-    "Dodgers",
-    "Genesis",
-    "IOPS",
-    "MGAB",
-    "NAB",
-    "NASA-MSL",
-    "NASA-SMAP",
-    "Daphnet",
-    "ECG",
-    "GHL",
-    "OPPORTUNITY",
-    "MITDB",
-    "YAHOO",
-    "SVDB",
-    "KDD21",
+    "Occupancy", "SensorScope", "SMD", "Dodgers", "Genesis", "IOPS",
+    "MGAB", "NAB", "NASA-MSL", "NASA-SMAP", "Daphnet", "ECG",
+    "GHL", "OPPORTUNITY", "MITDB", "YAHOO", "SVDB", "KDD21",
 )  # main.py:84
 ANOMALY = re.compile(rb",\s*1(\.0*)?\s*(\r?\n|$)")  # a line whose last field is label 1
 
@@ -60,17 +38,9 @@ def find_series(archive, root, only=None):
             if f.endswith(".out")
         ]
     else:
-        items = [
-            (f, os.path.join(root, f))
-            for f in sorted(os.listdir(root))
-            if f.endswith(".csv")
-        ]
+        items = [(f, os.path.join(root, f)) for f in sorted(os.listdir(root)) if f.endswith(".csv")]
     if only:
-        items = [
-            (n, p)
-            for n, p in items
-            if any(o == n or n.startswith(o + "/") for o in only)
-        ]
+        items = [(n, p) for n, p in items if any(o == n or n.startswith(o + "/") for o in only)]
     return items
 
 
@@ -80,9 +50,7 @@ def screen(items):
     for name, path in items:
         with open(path, "rb") as f:
             raw = f.read()
-        if (
-            raw.count(b"\n") - 1 > MAX_LEN
-        ):  # header line: read_csv takes it as column names
+        if raw.count(b"\n") - 1 > MAX_LEN:  # header line: read_csv takes it as column names
             long_ += 1
         elif not ANOMALY.search(raw):
             clean += 1
@@ -114,37 +82,18 @@ def point_scores(win_scores, starts, n):
 
 def their_knn(repo, X, metric):
     """Their KNN detector (largest, k = K_NN), distance to the K_NN-th other row."""
-    common.theirs(repo)
-    KNN = importlib.import_module("benchmark.anomaly_detection.knn").KNN
-    k = min(K_NN, len(X) - 1)
-    return np.asarray(
-        KNN(n_neighbors=k, method="largest", n_jobs=1, metric=metric)
-        .fit(X)
-        .decision_scores_,
-        dtype=float,
-    )
+    return common.their_knn(repo, X, metric, min(K_NN, len(X) - 1))
 
 
 def their_metrics(repo, score, label):
-    """VUS through their generate_curve (Python, as get_metrics: metrics.py:29); AUCs are the sklearn calls theirs makes."""
-    common.theirs(repo)
-    bm = importlib.import_module("benchmark.anomaly_detection.evaluation.basic_metrics")
-    vus_roc, vus_pr = bm.generate_curve(label, score, 2 * WINDOW)[6:8]
-    return dict(
-        vus_pr=float(vus_pr),
-        vus_roc=float(vus_roc),
-        auc_pr=float(average_precision_score(label, score)),
-        auc_roc=float(roc_auc_score(label, score)),
-    )
+    """VUS-PR, VUS-ROC (their generate_curve, buffer 2 * WINDOW), AUC-PR, AUC-ROC."""
+    return common.their_anomaly_metrics(repo, score, label, WINDOW)
 
 
 def digitize(Y, e):
     """Letters of projections Y (n, k) in epoch e's dictionary: cut points strictly below y, as spartan.c digitize."""
     return np.stack(
-        [
-            np.searchsorted(e["bkpt"][j, : e["alphabet"][j] - 1], Y[:, j], side="left")
-            for j in range(Y.shape[1])
-        ],
+        [np.searchsorted(e["bkpt"][j, : e["alphabet"][j] - 1], Y[:, j], side="left") for j in range(Y.shape[1])],
         axis=1,
     )
 
@@ -158,9 +107,7 @@ def kth_epochs(word_of, ep, n_epochs, k_nn):
     def merge(rows, d):
         if d.shape[1] < k_nn:
             d = np.hstack([d, np.full((len(d), k_nn - d.shape[1]), np.inf)])
-        best[rows] = np.partition(np.hstack([best[rows], d]), k_nn - 1, axis=1)[
-            :, :k_nn
-        ]
+        best[rows] = np.partition(np.hstack([best[rows], d]), k_nn - 1, axis=1)[:, :k_nn]
 
     for e in range(n_epochs):
         S, L = np.flatnonzero(ep == e), np.flatnonzero(ep > e)
@@ -172,12 +119,7 @@ def kth_epochs(word_of, ep, n_epochs, k_nn):
         if len(L):
             WL = word_of(e, L)
             merge(L, tree.kneighbors(WL, n_neighbors=min(k_nn, len(S)))[0])
-            merge(
-                S,
-                NearestNeighbors(metric="l1")
-                .fit(WL)
-                .kneighbors(WS, n_neighbors=min(k_nn, len(L)))[0],
-            )
+            merge(S, NearestNeighbors(metric="l1").fit(WL).kneighbors(WS, n_neighbors=min(k_nn, len(L)))[0])
     # the k-th of a multiset does not depend on how ties were broken: this is what their KNN returns
     return best.max(axis=1)
 
@@ -208,12 +150,8 @@ def evaluate(job):
     n = len(raw)
     if n < WINDOW + args.stride * (W + 4):
         return [common.row(TASK, name, cfg, error="too short for %d windows" % (W + 4))]
-    X, starts = strided(
-        (raw - raw.mean()) / sd, args.stride
-    )  # theirs: the whole series z-normed (eval_anomaly.py:110)
-    Xr = strided(raw, args.stride)[
-        0
-    ]  # ours: raw, so nothing comes from the series' future
+    X, starts = strided((raw - raw.mean()) / sd, args.stride)  # theirs: the whole series z-normed (eval_anomaly.py:110)
+    Xr = strided(raw, args.stride)[0]  # ours: raw, so nothing comes from the series' future
     n_win = len(X)
     warmup = min(512, max(W + 4, n_win // 2))  # at least half the windows always stream
     ring = max(W + 4, warmup)
@@ -223,9 +161,7 @@ def evaluate(job):
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def scored(method, form, win_scores, seconds):
-        for metric, value in their_metrics(
-            repo, point_scores(win_scores, starts, n), label
-        ).items():
+        for metric, value in their_metrics(repo, point_scores(win_scores, starts, n), label).items():
             add(method, form, metric, value, seconds)
 
     def guarded(method, fn):
@@ -233,17 +169,11 @@ def evaluate(job):
         try:
             fn()
         except Exception as exc:
-            rows.append(
-                common.row(
-                    TASK, name, cfg, method, error="%s: %s" % (type(exc).__name__, exc)
-                )
-            )
+            rows.append(common.row(TASK, name, cfg, method, error="%s: %s" % (type(exc).__name__, exc)))
 
     add("-", "-", "n_windows", n_win)
     add("-", "-", "warmup", warmup)
-    frames = np.vstack([Xr[:warmup], Xr]).reshape(
-        -1
-    )  # warm-up windows fit the first basis and get no words: they come again
+    frames = np.vstack([Xr[:warmup], Xr]).reshape(-1)  # warm-up windows fit the first basis and get no words: they come again
 
     def online(theta):
         method = "online_t%g" % theta
@@ -252,32 +182,21 @@ def evaluate(job):
         if len(rep.words) != n_win:
             raise RuntimeError("%d words for %d windows" % (len(rep.words), n_win))
         words, ep = rep.words.astype(np.int64), rep.epoch_of
-        for e in np.unique(
-            ep
-        ):  # the C's words cut again here must agree, but for a projection sitting on a cut point
+        for e in np.unique(ep):  # the C's words cut again here must agree, but for a projection sitting on a cut point
             ix = np.flatnonzero(ep == e)
             Ye = Xr[ix] @ rep.epochs[e]["basis"].T
             off = digitize(Ye, rep.epochs[e]) != words[ix]
             if off.any():
                 cuts = rep.epochs[e]["bkpt"]
-                near = [
-                    np.min(
-                        np.abs(cuts[j, : rep.epochs[e]["alphabet"][j] - 1] - Ye[i, j])
-                    )
-                    for i, j in zip(*np.nonzero(off))
-                ]
+                near = [np.min(np.abs(cuts[j, : rep.epochs[e]["alphabet"][j] - 1] - Ye[i, j])) for i, j in zip(*np.nonzero(off))]
                 if max(near) > 1e-9 * (1 + np.abs(Ye).max()):
-                    raise RuntimeError(
-                        "recut differs from the C's words in epoch %d" % e
-                    )
+                    raise RuntimeError("recut differs from the C's words in epoch %d" % e)
 
         def word_of(e, idx):
             out = words[idx].copy()
             later = ep[idx] != e
             if later.any():
-                out[later] = digitize(
-                    Xr[idx[later]] @ rep.epochs[e]["basis"].T, rep.epochs[e]
-                )
+                out[later] = digitize(Xr[idx[later]] @ rep.epochs[e]["basis"].T, rep.epochs[e])
             return out
 
         kth = kth_epochs(word_of, ep, len(rep.epochs), min(K_NN, n_win - 1))
@@ -293,9 +212,7 @@ def evaluate(job):
 
     def offline():
         t = common.timer()
-        off = encoder(n_win, max(16, n_win), common.THETA).encode(
-            np.vstack([Xr, Xr]).reshape(-1)
-        )
+        off = encoder(n_win, max(16, n_win), common.THETA).encode(np.vstack([Xr, Xr]).reshape(-1))
         kth = their_knn(repo, off.words.astype(np.int64), "l1")  # one epoch: plain KNN
         add("offline", "-", "epochs", len(off.epochs))  # must be 1
         scored("offline", "search", kth, t())
@@ -313,24 +230,7 @@ def evaluate(job):
     def their_words(method):
         # each window an instance of length WINDOW: every method sees the same strided windows, at stride 1 their sliding set
         t = common.timer()
-        common.theirs(repo)
-        module, cls_name = common.THEIR_CLASSIFIERS[method]
-        cls = getattr(
-            importlib.import_module("TSB_Symbolic.onennclassifier." + module), cls_name
-        )
-        kw = common.their_config(
-            repo, "sax_anomaly.json", cfg
-        )  # the SFA run uses it too (Section5_5_run_anomaly.sh)
-        if method == "sfa":
-            kw["n_jobs"] = 1
-        clf = cls(**kw).fit(X, np.zeros(n_win))
-        Wd = clf.train_words_bps if method == "sax" else clf.train_word_indices
-        scored(
-            method,
-            "l1",
-            their_knn(repo, np.asarray(Wd)[:, 0, :].astype(np.int64), "l1"),
-            t(),
-        )
+        scored(method, "l1", their_knn(repo, common.their_anomaly_words(repo, method, cfg, X), "l1"), t())
 
     guarded("sax", lambda: their_words("sax"))
     guarded("sfa", lambda: their_words("sfa"))
@@ -348,16 +248,11 @@ def main():
     common.add_common_args(ap)
     ap.add_argument("--archive", choices=("tsb-uad", "tsb-ad-u"), required=True)
     ap.add_argument("--tsb-dir", **common.from_env("TSB_DIR"))
-    ap.add_argument(
-        "--stride", type=int, default=25, help="points between window starts"
-    )
+    ap.add_argument("--stride", type=int, default=25, help="points between window starts")
     args = ap.parse_args()
     items = find_series(args.archive, args.tsb_dir, args.datasets)
     names, long_, clean = screen(items)
-    print(
-        "series  %d found, %d kept  (%d longer than 10^6 points, %d without anomalies)"
-        % (len(items), len(names), long_, clean)
-    )
+    print("series  %d found, %d kept  (%d longer than 10^6 points, %d without anomalies)" % (len(items), len(names), long_, clean))
     cfg = dict(common.config(W, ALPHA, LAM, True, True))
     cfg["tag"] += "_s%d" % args.stride
     common.run_task(TASK, names, [cfg], evaluate, args)

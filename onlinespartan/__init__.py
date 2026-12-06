@@ -284,6 +284,12 @@ class Stream:
         self._L.spartan_stream_stats(self._s, ctypes.byref(st))
         return {name: getattr(st, name) for name, _ in _Stats._fields_}
 
+    def bytes(self):
+        """Heap bytes the C side holds right now: the state only, past epochs are the caller's (spartan_stream_bytes)."""
+        f = self._L.spartan_stream_bytes
+        f.argtypes, f.restype = [ctypes.c_void_p], ctypes.c_long
+        return int(f(self._s))
+
     def close(self):
         """Frees the C side; safe twice, also on garbage collection and leaving a with block."""
         if self._s:

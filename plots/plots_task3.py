@@ -65,10 +65,11 @@ LENGTH_TEX = (
     + r"""%% %(name)s: ONSPARTAN - SPARTAN-static VUS-PR per series against its windows, %(n)d series; bins: mean. Data: %(name)s*.csv
 \begin{tikzpicture}
 \begin{axis}[width=0.9\linewidth, height=0.45\linewidth, xmode=log, xmin=%(x0)g, xmax=%(x1)g, xlabel={windows per series},
-  ylabel={VUS-PR: ONSPARTAN $-$ static}, grid=major, grid style={dashed, gray!30}, tick label style={font=\footnotesize}]
+  ylabel={VUS-PR: ONSPARTAN $-$ static}, grid=major, grid style={dashed, gray!30}, tick label style={font=\footnotesize},
+  scaled y ticks=false, yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2}]
   \addplot[only marks, mark=*, mark size=0.8pt, blue!60!black, fill opacity=0.4, draw opacity=0.4] table[col sep=comma, x=x, y=y] {\taskthreeout %(name)s.csv};
   \addplot[thick, black, mark=square*, mark size=2pt, nodes near coords, point meta=explicit symbolic,
-    every node near coord/.style={font=\footnotesize, anchor=south}] table[col sep=comma, x=x, y=mean, meta=text] {\taskthreeout %(name)s_bins.csv};
+    every node near coord/.style={font=\footnotesize, anchor=south, fill=white, fill opacity=0.8, text opacity=1, inner sep=1pt}] table[col sep=comma, x=x, y=mean, meta=text] {\taskthreeout %(name)s_bins.csv};
   \addplot[red!70!black, thick, domain=%(x0)g:%(x1)g, samples=2] {0};
 \end{axis}
 \end{tikzpicture}
@@ -90,7 +91,7 @@ TABLE_TEX = (
 
 EXAMPLE_TEX = (
     HEAD
-    + r"""%% %(name)s: %(series)s, event at points %(a)d-%(b)d (shaded), caught by the shared basis at every alarm count, missed per channel.
+    + r"""%% %(name)s: %(series)s, event at points %(a)d-%(b)d (shaded), caught by the shared basis and missed per channel at one alarm count at least.
 %% needs \usepgfplotslibrary{groupplots}; channels min-max scaled inside the shown span. Data: %(name)s.csv
 \begin{tikzpicture}
 \begin{groupplot}[group style={group size=1 by %(panels)d, vertical sep=2pt, xticklabels at=edge bottom},
@@ -284,54 +285,45 @@ def thetas(rows, group, series, out):
     ]
 
 
-def mcnemar(rows, out):
-    """Pooled 2x2 per alarm count, disagreement rate and exact McNemar (two-sided binomial on b, c)."""
+def votes(rows, out):
+    """One vote per series and alarm count: the method that caught more of its events; exact sign test on the non-tied series."""
     recs = []
     for q in ALARMS:
-        cell = defaultdict(int)
+        cell = defaultdict(lambda: defaultdict(int))  # series -> b, c
         for r in rows:
             if (
                 r["group"].startswith("adm")
                 and r["method"] == "-"
                 and r["form"] == "k%g" % q
-                and r["metric"] in "abcd"
+                and r["metric"] in ("b", "c")
             ):
-                cell[r["metric"]] += int(float(r["value"]))
-        n = sum(cell[c] for c in "abcd")
-        if n == 0:
+                cell[r["dataset"]][r["metric"]] += int(float(r["value"]))
+        if not cell:
             continue
-        b, c = cell["b"], cell["c"]
-        p = binomtest(b, b + c, 0.5).pvalue if b + c else 1.0
+        sh = sum(
+            v["b"] > v["c"] for v in cell.values()
+        )  # b: events caught only by the shared basis
+        pc = sum(v["c"] > v["b"] for v in cell.values())  # c: only per channel
+        p = binomtest(sh, sh + pc, 0.5).pvalue if sh + pc else 1.0
         recs.append(
             dict(
                 alarms="%gk" % q,
-                a=cell["a"],
-                b=b,
-                c=c,
-                d=cell["d"],
-                events=n,
-                disagreement="%.3f" % ((b + c) / n),
-                mcnemar_p="%.3g" % p,
+                shared=sh,
+                ties=len(cell) - sh - pc,
+                per_channel=pc,
+                series=len(cell),
+                sign_p="%.3g" % p,
             )
         )
     if not recs:
         return []
-    head = [
-        "alarms",
-        "$a$",
-        "$b$",
-        "$c$",
-        "$d$",
-        "events",
-        "disagreement",
-        "McNemar $p$",
-    ]
+    head = ["alarms", "shared", "ties", "per channel", "series", "sign test $p$"]
     return [
-        p1._write(out, "mcnemar.csv", recs),
+        p1._write(out, "votes.csv", recs),
         tex_table(
             out,
-            "mcnemar",
-            "b = caught only by the shared basis, c = only per channel; exact McNemar",
+            "votes",
+            "series won by each method (more of their events caught by it alone), exact sign test on the non-tied series",
             head,
             [list(r.values()) for r in recs],
         ),
@@ -339,7 +331,7 @@ def mcnemar(rows, out):
 
 
 def examples(rows, tsb_dir, out):
-    """Up to N_EXAMPLES events (one per series) caught by the shared basis and missed per channel at every alarm count."""
+    """Up to N_EXAMPLES events (one per series) caught by the shared basis and missed per channel at one alarm count at least."""
     import task3b_multivariate as t3b
 
     pick = []
@@ -352,7 +344,7 @@ def examples(rows, tsb_dir, out):
                 evs = [
                     e
                     for e in csv.DictReader(f)
-                    if all(
+                    if any(
                         e["shared_k%g" % q] == "1" and e["per_channel_k%g" % q] == "0"
                         for q in ALARMS
                     )
@@ -506,7 +498,7 @@ def main():
         ):
             files += made
             counts["table"] += bool(made)
-    made = mcnemar(rows, out)
+    made = votes(rows, out)
     files += made
     counts["table"] += bool(made)
     if any(g.startswith("adm") for g in groups):

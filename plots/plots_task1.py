@@ -212,6 +212,11 @@ def cd_layout(specs, table, name, out, tex=None):
         _write(out, name + "_cliques.csv", clq),
     ]
     ymax = first + step * (max(len(left), len(right)) - 1) + 0.3
+    # the labels of each side stacked in a vbox, so TeX measures the widest and the axis takes what is left
+    side = {
+        s: "".join(r"\hbox{%s}" % l["text"] for l in labels if l["x" + s[0]] != "nan")
+        for s in ("left", "right")
+    }
     files.append(
         _tex(
             out,
@@ -228,6 +233,7 @@ def cd_layout(specs, table, name, out, tex=None):
                 xmax=k + 0.5,
                 cdx0=1,
                 cdx1=1 + cd,
+                **side,
             ),
         )
     )
@@ -237,8 +243,10 @@ def cd_layout(specs, table, name, out, tex=None):
 CD_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{plots/out/task1/} once, before the first \input
 %% %(name)s: critical difference diagram, Friedman p = %(p).2g, Nemenyi CD = %(cd).3f at alpha 0.05, %(n)d datasets
 %% \input{} it inside a figure; needs \usepackage{pgfplots} and \pgfplotsset{compat=1.18}. Data: %(name)s*.csv
+\begingroup\setbox0\vbox{\small %(left)s}\setbox2\vbox{\small %(right)s}%%
+\pgfmathsetlengthmacro\cdaxis{\linewidth-\wd0-\wd2-2em}%% axis = line width minus the widest label on each side
 \begin{tikzpicture}
-\begin{axis}[width=\linewidth, scale only axis, y=0.5cm, hide axis, clip=false,
+\begin{axis}[width=\cdaxis, scale only axis, y=0.5cm, hide axis, clip=false,
   x dir=reverse, y dir=reverse, xmin=%(xmin)g, xmax=%(xmax)g, ymin=-0.9, ymax=%(ymax).3f]
   \draw[thick] (axis cs:1,0) -- (axis cs:%(k)d,0);
   \pgfplotsinvokeforeach{1,...,%(k)d}{\draw (axis cs:#1,0) -- (axis cs:#1,-0.12) node[above, font=\footnotesize] {#1};}
@@ -251,7 +259,7 @@ CD_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{pl
   \addplot[only marks, mark=none, nodes near coords, point meta=explicit symbolic, unbounded coords=discard,
     every node near coord/.style={anchor=east, font=\small}] table[col sep=comma, x=xl, y=y, meta=text] {\taskoneout %(name)s.csv};
 \end{axis}
-\end{tikzpicture}
+\end{tikzpicture}\endgroup
 """
 
 

@@ -66,7 +66,7 @@ typedef struct {
  * the library existed, or NULL for silence.
  * @return The stream, or NULL on a failed allocation (message on log).
  */
-SpartanStream* spartan_stream_create(const Config* cfg, FILE* log);
+SpartanStream *spartan_stream_create(const Config *cfg, FILE *log);
 
 /**
  * @brief Allocates a stream from settings TEXT, the format of a settings
@@ -83,7 +83,7 @@ SpartanStream* spartan_stream_create(const Config* cfg, FILE* log);
  * @return The stream, or NULL if the settings were refused or an allocation
  * failed.
  */
-SpartanStream* spartan_stream_open(const char* settings, FILE* log);
+SpartanStream *spartan_stream_open(const char *settings, FILE *log);
 
 /**
  * @brief The settings in force as text, every default resolved: the same
@@ -95,7 +95,7 @@ SpartanStream* spartan_stream_open(const char* settings, FILE* log);
  * -1 on failure. A return >= cap means buf was too small and holds a
  * truncated copy: call again with a buffer of return + 1.
  */
-long spartan_stream_settings(const SpartanStream* s, char* buf, long cap);
+long spartan_stream_settings(const SpartanStream *s, char *buf, long cap);
 
 /**
  * @brief sizeof(SpartanStep) for which = 0, sizeof(SpartanStats) for which
@@ -110,7 +110,16 @@ long spartan_stream_sizeof(int which);
 /**
  * @brief Frees everything the stream allocated. NULL is allowed.
  */
-void spartan_stream_free(SpartanStream* s);
+void spartan_stream_free(SpartanStream *s);
+
+/**
+ * @brief Heap bytes the stream holds right now: every live allocation plus
+ * the struct itself [bytes]. NULL gives 0.
+ *
+ * The warm-up buffers count only while they exist (freed when epoch 0
+ * opens). Past epochs are the caller's and are not included.
+ */
+long spartan_stream_bytes(const SpartanStream *s);
 
 /**
  * @brief Feeds one window: z-norm (if set), Oja, angle test, epochs, word.
@@ -131,8 +140,8 @@ void spartan_stream_free(SpartanStream* s);
  *   type 1 test, which needs a full ring, cannot fire in the same window, and
  *   epoch 0 opens in a window that writes no word.
  */
-int spartan_stream_push(SpartanStream* s, const double* window, int* word,
-                        double* resid, SpartanStep* step);
+int spartan_stream_push(SpartanStream *s, const double *window, int *word,
+                        double *resid, SpartanStep *step);
 
 /**
  * @brief Hands the stream a whole array of frames, to be read by
@@ -145,7 +154,7 @@ int spartan_stream_push(SpartanStream* s, const double* window, int* word,
  * @param n_values Length of frames; must be a multiple of channels.
  * @return 0, or -1 if the length does not divide into frames.
  */
-int spartan_stream_attach(SpartanStream* s, const double* frames,
+int spartan_stream_attach(SpartanStream *s, const double *frames,
                           long n_values);
 
 /**
@@ -169,13 +178,13 @@ int spartan_stream_attach(SpartanStream* s, const double* frames,
  * @param done Set to 1 when the frames are used up.
  * @return Words written, or -1 on a refusal inside (message on log).
  */
-long spartan_stream_run(SpartanStream* s, int* words, double* resid,
-                        long* window, long cap, SpartanStep* step, int* done);
+long spartan_stream_run(SpartanStream *s, int *words, double *resid,
+                        long *window, long cap, SpartanStep *step, int *done);
 
 /**
  * @brief The settings in force, every default resolved.
  */
-const Config* spartan_stream_config(const SpartanStream* s);
+const Config *spartan_stream_config(const SpartanStream *s);
 
 /**
  * @brief Copies the CURRENT epoch's dictionary into caller arrays.
@@ -187,18 +196,18 @@ const Config* spartan_stream_config(const SpartanStream* s);
  *
  * Called right after a push that opened an epoch, this is that epoch's.
  */
-void spartan_stream_dictionary(const SpartanStream* s, double* ev, int* bits,
-                               int* alphabet, double* bkpt);
+void spartan_stream_dictionary(const SpartanStream *s, double *ev, int *bits,
+                               int *alphabet, double *bkpt);
 
 /**
  * @brief Copies the CURRENT epoch's basis, k rows of m, into v (k*m doubles,
  * row j starts at v[j*m]).
  */
-void spartan_stream_basis(const SpartanStream* s, double* v);
+void spartan_stream_basis(const SpartanStream *s, double *v);
 
 /**
  * @brief Copies the run summary into out.
  */
-void spartan_stream_stats(const SpartanStream* s, SpartanStats* out);
+void spartan_stream_stats(const SpartanStream *s, SpartanStats *out);
 
 #endif /* SPARTAN_STREAM_H */
