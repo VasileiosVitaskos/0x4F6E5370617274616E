@@ -1,0 +1,14 @@
+nohup: ignoring input
+task 1 started  (3 workers, log res/local/logs/t1.log)
+task 2 started  (3 workers, log res/local/logs/t2.log)
+task 3 started  (3 workers, log res/local/logs/t3.log)
+task 4 started  (3 workers, log res/local/logs/t4.log)
+
+== tasks 1-4 finished
+task 1: done   res/local/t1/results.csv   95 jobs, 0 with errors                     wrote  /home/vvit/devvit/0x4F6E5370617274616E/plots/out/task1/  21 files  (2 CD, 5 pairwise, 1 acc-vs-bits, 8 tex) 
+task 2: done   res/local/t2/results.csv   95 jobs, 0 with errors                     wrote  /home/vvit/devvit/0x4F6E5370617274616E/plots/out/task2/  42 files  (4 CD, 10 pairwise, 2 bars, 16 tex) 
+task 3: done   res/local/t3a_uad_s25/results_1_of_40.csv   50 jobs, 1 with errors                     done   res/local/t3a_flat/results.csv   2 jobs, 2 with errors                     done   res/local/t3a_uad_s1/results.csv   2 jobs, 2 with errors                     done   res/local/t3a_adu_s25/results_1_of_20.csv   44 jobs, 0 with errors                     done   res/local/t3b/results_1_of_10.csv   7 jobs, 0 with errors                     wrote  /home/vvit/devvit/0x4F6E5370617274616E/plots/out/task3/  64 files  (2 CD, 15 pairwise, 2 length, 7 tables, 3 examples, 29 tex) 
+task 4: done   res/local/t4_ucr/results.csv   140 jobs, 0 with errors                     done   res/local/t4_drift/results.csv   4 jobs, 0 with errors                     done   res/local/t4_drift/results_1_of_6.csv   5 jobs, 0 with errors                     wrote  /home/vvit/devvit/0x4F6E5370617274616E/plots/out/task4/  40 files  (1 CD, 5 pairwise, 4 curves, 1 bars, 6 over time, 2 tables, 19 tex) 
+
+== task 5 alone
+task 5: done   res/local/t5/results.csv   4 jobs, 0 with errors                     done   res/local/t5/results_1_of_6.csv   5 jobs, 0 with errors                     done   res/local/t5/results.csv   6 jobs, 0 with errors                     wrote  /home/vvit/devvit/0x4F6E5370617274616E/plots/out/task5/  16 files  (2 grids, 2 tables, 1 channel figures, 5 tex) 
