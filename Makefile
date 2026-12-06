@@ -3,139 +3,48 @@ CFLAGS   = -O2 -Wall -Wextra -Wshadow -std=c11
 DBGFLAGS = -g -O0 -Wall -Wextra -Wshadow -std=c11 -fsanitize=address,undefined
 LDLIBS   = -lm
 PYTHON   = python3
+BIN      = build
 
-# The authors' checkout: ref_spartan.py loads their SPARTAN class from it and
-# compare_stages.py their distance code. Taken from the environment, as
-# bench/ does (export SPARTAN_REPO=...), or per call:
-#     make compare SPARTAN_REPO=/path/to/SPARTAN
-SPARTAN_REPO ?=
-
-# Everything except main.c, so a unit test can link the same code without
-# dragging in a second main()
 LIBSRC = csrc/spartan.c csrc/spartan_stream.c csrc/spartan_query.c csrc/stream.c csrc/config.c
 SRC    = $(LIBSRC) csrc/main.c
 HDR    = csrc/spartan.h csrc/spartan_stream.h csrc/spartan_query.h csrc/stream.h csrc/config.h
+# one of the four streams make_tsb.py writes, standing for all of them
+TSB    = tests/tsb/data/tsb_clean.frames
 
-BIN = build
+# the libraries onlinespartan loads: default design and STAGING_A
+lib: $(BIN)/libspartan.so $(BIN)/libspartan_A.so
 
-# The run most targets work on. Any cfg works:
-#     make compare CFG=tests/tsb/cfg/tsb_noisy.cfg
-# out_dir and words are READ from the cfg, so this file never carries a copy
-# of where a run writes
-CFG     = tests/tsb/cfg/tsb_drift.cfg
-OUT_DIR = $(shell sed -n 's/^[[:space:]]*out_dir[[:space:]]*=[[:space:]]*//p' $(CFG))
-
-# The summary lines run prints. "time" is deliberately absent: it changes
-# every run
-KEEP = '^(ev|bits|alphabet|score|windows|drift|noise|rate|overshoot|epochs|late|staleness)'
-
-all: $(BIN)/spartan_toy
-
-# Order-only prerequisite, after the pipe. Writing any file into build/ updates
-# that directory's timestamp; as a normal prerequisite it would mark every
-# binary out of date on every single run
 $(BIN):
 	@mkdir -p $(BIN)
 
-# The headers are prerequisites on purpose: a change to spartan.h alone must
-# force a rebuild, or you link code built against an older struct Config
-$(BIN)/spartan_toy: $(SRC) $(HDR) | $(BIN)
-	$(CC) $(CFLAGS) $(SRC) -o $@ $(LDLIBS)
-
-# The previous re-basing design (predict, stage, promote), compiled out of
-# the default build. Kept to compare on real data
-$(BIN)/spartan_A: $(SRC) $(HDR) | $(BIN)
-	$(CC) $(CFLAGS) -DSTAGING_A $(SRC) -o $@ $(LDLIBS)
-
-$(BIN)/spartan_toy_dbg: $(SRC) $(HDR) | $(BIN)
-	$(CC) $(DBGFLAGS) $(SRC) -o $@ $(LDLIBS)
-
-# The A design with the same sanitizers, for tests/golden.py
-$(BIN)/spartan_A_dbg: $(SRC) $(HDR) | $(BIN)
-	$(CC) $(DBGFLAGS) -DSTAGING_A $(SRC) -o $@ $(LDLIBS)
-
-# These need -Icsrc and the driver does not. A quoted include searches the
-# folder of the file doing the including first: csrc/main.c finds csrc/spartan.h
-# for free, tests/unit/test_daa.c does not
-$(BIN)/test_daa: tests/unit/test_daa.c $(LIBSRC) $(HDR) | $(BIN)
-	$(CC) $(DBGFLAGS) -Icsrc $< $(LIBSRC) -o $@ $(LDLIBS)
-
-$(BIN)/test_ring: tests/unit/test_ring.c $(LIBSRC) $(HDR) | $(BIN)
-	$(CC) $(DBGFLAGS) -Icsrc $< $(LIBSRC) -o $@ $(LDLIBS)
-
-A: $(BIN)/spartan_A
-
-debug: $(BIN)/spartan_toy_dbg
-
-A-debug: $(BIN)/spartan_A_dbg
-
-# The libraries the Python binding loads: everything but main.c, built as
-# position-independent code (-fPIC) so the loader can place it at any
-# address, and -shared so it is a library and not a program
 $(BIN)/libspartan.so: $(LIBSRC) $(HDR) | $(BIN)
 	$(CC) $(CFLAGS) -fPIC -shared $(LIBSRC) -o $@ $(LDLIBS)
 
 $(BIN)/libspartan_A.so: $(LIBSRC) $(HDR) | $(BIN)
 	$(CC) $(CFLAGS) -fPIC -shared -DSTAGING_A $(LIBSRC) -o $@ $(LDLIBS)
 
-lib: $(BIN)/libspartan.so $(BIN)/libspartan_A.so
+# the command-line builds golden.py runs: release and sanitizer, both designs
+$(BIN)/spartan_toy: $(SRC) $(HDR) | $(BIN)
+	$(CC) $(CFLAGS) $(SRC) -o $@ $(LDLIBS)
 
-unit: $(BIN)/test_daa $(BIN)/test_ring
-	@./$(BIN)/test_daa
-	@./$(BIN)/test_ring
+$(BIN)/spartan_A: $(SRC) $(HDR) | $(BIN)
+	$(CC) $(CFLAGS) -DSTAGING_A $(SRC) -o $@ $(LDLIBS)
 
-# The four synthetic streams, their cfgs and their out folders
-data:
-	$(PYTHON) tools/make_tsb.py
+$(BIN)/spartan_toy_dbg: $(SRC) $(HDR) | $(BIN)
+	$(CC) $(DBGFLAGS) $(SRC) -o $@ $(LDLIBS)
 
-# One run of the C. Words go where the cfg says, the full log to run.log,
-# the summary to the terminal; when the C stops, the end of the log, instead
-# of a silent failure
-run: $(BIN)/spartan_toy
-	@mkdir -p $(OUT_DIR)
-	@./$(BIN)/spartan_toy $(CFG) 2> $(OUT_DIR)/run.log \
-	    || { tail -n 5 $(OUT_DIR)/run.log; exit 1; }
-	@grep -E $(KEEP) $(OUT_DIR)/run.log
+$(BIN)/spartan_A_dbg: $(SRC) $(HDR) | $(BIN)
+	$(CC) $(DBGFLAGS) -DSTAGING_A $(SRC) -o $@ $(LDLIBS)
 
-# The whole comparison for one cfg: our run, both batch references, the
-# report. compare_stages re-derives every word from the raw stream and stops
-# on a single mismatch, so this is also the verification of the run
-compare: run
-	@$(PYTHON) tools/ref_spartan.py $(CFG) --spartan-repo $(SPARTAN_REPO) > $(OUT_DIR)/ref.log
-	@$(PYTHON) tools/compare_stages.py $(CFG) --spartan-repo $(SPARTAN_REPO) --out $(OUT_DIR)/cmp
+$(TSB): tests/make_tsb.py
+	$(PYTHON) tests/make_tsb.py
 
-# What batch PCA says about the stream, and for a make_tsb stream the angle
-# to what was planted. Needs the C to have run on the cfg
-truth: run
-	@$(PYTHON) tools/batch_truth.py $(CFG)
-
-# The sensitivity sweep. Datasets and levels live in the CONTROL PANEL at
-# the top of tools/sweep.py
-sweep: $(BIN)/spartan_toy
-	$(PYTHON) tools/sweep.py --bin ./$(BIN)/spartan_toy --spartan-repo $(SPARTAN_REPO)
-
-sweep-plan: $(BIN)/spartan_toy
-	$(PYTHON) tools/sweep.py --bin ./$(BIN)/spartan_toy --spartan-repo $(SPARTAN_REPO) --dry-run
-
-# Attack test for window_znorm = false: words, epochs and splits must be
-# identical for x and a*x + b, in both designs
-affine: $(BIN)/spartan_toy $(BIN)/spartan_A
-	$(PYTHON) tools/check_affine.py --bin ./$(BIN)/spartan_toy
-	$(PYTHON) tools/check_affine.py --bin ./$(BIN)/spartan_A
-
-# Everything a run writes, both designs, against the photograph taken before
-# the library refactor. record is done ONCE and refuses to overwrite
-golden-record: $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg
-	$(PYTHON) tests/golden.py record
-
-golden-check: $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg $(BIN)/spartan_toy $(BIN)/spartan_A
+# every file a run writes must match tests/golden byte for byte, after any change to the C
+golden-check: $(TSB) $(BIN)/spartan_toy_dbg $(BIN)/spartan_A_dbg $(BIN)/spartan_toy $(BIN)/spartan_A
 	$(PYTHON) tests/golden.py check
 	$(PYTHON) tests/golden.py check --release
 
-# Build products and run outputs only. Sweep results in out/ are kept: they
-# take tens of minutes to make
 clean:
-	rm -rf $(BIN)
-	rm -rf tests/*/out
+	rm -rf $(BIN) tests/golden/_run
 
-.PHONY: all A debug A-debug lib golden-record golden-check unit data run compare truth sweep sweep-plan affine clean
+.PHONY: lib golden-check clean
