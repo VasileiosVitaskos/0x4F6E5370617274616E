@@ -59,12 +59,11 @@ PAIR_TEX = r"""\providecommand{\tasktwoout}{}%% paper: \newcommand{\tasktwoout}{
 \begin{tikzpicture}
 \begin{axis}[width=0.46\linewidth, axis equal image, xmin=LO, xmax=1, ymin=LO, ymax=1,
   xlabel={%(xl)s}, ylabel={%(yl)s}, tick label style={font=\footnotesize},
-  grid=major, grid style={dashed, gray!30}]
+  grid=major, grid style={dashed, gray!30}, title style={font=\footnotesize, align=center},
+  title={Win %(win)d \quad Tie %(tie)d \quad Loss %(loss)d\\ Wilcoxon %(p)s}]
   \fill[green!50!black, opacity=0.08] (axis cs:LO,LO) -- (axis cs:LO,1) -- (axis cs:1,1) -- cycle;
   \draw[red!70!black, thick] (axis cs:LO,LO) -- (axis cs:1,1);
   \addplot[only marks, mark=*, mark size=1.1pt, blue!60!black, fill opacity=0.7] table[col sep=comma, x=x, y=y] {\tasktwoout %(name)s.csv};
-  \node[anchor=south east, font=\footnotesize, fill=white, draw=gray!50, align=left] at (rel axis cs:0.98,0.02)
-    {Win %(win)d \quad Tie %(tie)d \quad Loss %(loss)d\\ Wilcoxon %(p)s};
 \end{axis}
 \end{tikzpicture}
 """
@@ -73,7 +72,7 @@ BARS_TEX = r"""\providecommand{\tasktwoout}{}%% paper: \newcommand{\tasktwoout}{
 %% %(name)s: mean over %(n)d datasets complete for every method, %(algo)s; bars see all series, marks do not. Data: %(name)s.csv
 \begin{tikzpicture}
 \begin{axis}[width=0.9\linewidth, height=0.5\linewidth, ybar, bar width=9pt, ymin=0, ymax=1,
-  symbolic x coords={RI,ARI,NMI}, xtick=data, enlarge x limits=0.25, ylabel={mean score (%(algo)s)},
+  symbolic x coords={RI,ARI,NMI}, xtick=data, enlarge x limits=0.25, ylabel={mean score}, title={%(algo)s},
   grid=major, grid style={dashed, gray!30}, legend cell align=left,
   legend style={font=\footnotesize, at={(0.5,1.03)}, anchor=south, legend columns=4}]
 %(bars)s
@@ -113,12 +112,12 @@ def bars(values, datasets, algo, label, out):
         (plot % ("", s[0], name)) + r" \addlegendentry{%s}" % s[3] for s in BARS
     )
     # the marks live in the second axis (no ybar shift); their legend entries are borrowed into the first
-    shift = lambda i: (
-        (i - (len(POINTS) - 1) / 2.0) * 5
+    shift = (
+        lambda i: (i - (len(POINTS) - 1) / 2.0) * 5
     )  # [pt] spread so equal values stay visible
-    style = lambda i: (
-        "only marks, mark=%s, mark size=2.2pt, black, xshift=%.1fpt"
-        % (MARKS[i], shift(i))
+    style = lambda i: "only marks, mark=%s, mark size=2.2pt, black, xshift=%.1fpt" % (
+        MARKS[i],
+        shift(i),
     )
     legend = "\n".join(
         r"  \addlegendimage{only marks, mark=%s, black} \addlegendentry{%s}"
@@ -197,9 +196,8 @@ def main():
                 skipped.append(name)
         summary = []
         for x_spec, y_spec in PAIRS:
-            xs, ys = (
-                p1.values(ranked, datasets, x_spec, w, a, lam),
-                p1.values(ranked, datasets, y_spec, w, a, lam),
+            xs, ys = p1.values(ranked, datasets, x_spec, w, a, lam), p1.values(
+                ranked, datasets, y_spec, w, a, lam
             )
             both = np.concatenate([xs, ys])
             lo = (

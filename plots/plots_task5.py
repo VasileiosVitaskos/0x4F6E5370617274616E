@@ -58,7 +58,7 @@ CHANNELS_TEX = (
     + r"""%% channels: time per window and C state against channels, default build and STAGING_A. needs \usepgfplotslibrary{groupplots}. Data: channels.csv
 \begin{tikzpicture}
 \begin{groupplot}[group style={group size=2 by 1, horizontal sep=1.6cm}, width=0.48\linewidth, height=4.5cm, xlabel={channels $d$},
-  xtick={1,2,4,8}, grid=major, grid style={dashed, gray!30}, tick label style={font=\footnotesize}, legend style={font=\scriptsize, at={(0.02,0.98)}, anchor=north west}]
+  xtick={1,2,4,8}, grid=major, grid style={dashed, gray!30}, tick label style={font=\footnotesize}, legend style={font=\scriptsize, legend columns=-1, at={(1.15,1.05)}, anchor=south}]
 \nextgroupplot[ylabel={time per window [$\mu$s]}]
   \addplot[thick, orange!80!black, mark=square*] table[col sep=comma, x=d, y=us_pca] {\taskfiveout channels.csv}; \addlegendentry{default}
   \addplot[thick, blue!70!black, mark=triangle*] table[col sep=comma, x=d, y=us_oja] {\taskfiveout channels.csv}; \addlegendentry{STAGING\_A}
