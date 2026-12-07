@@ -246,7 +246,7 @@ CD_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{pl
 \begingroup\setbox0\vbox{\small %(left)s}\setbox2\vbox{\small %(right)s}%%
 \pgfmathsetlengthmacro\cdaxis{\linewidth-\wd0-\wd2-2em}%% axis = line width minus the widest label on each side
 \begin{tikzpicture}
-\begin{axis}[width=\cdaxis, scale only axis, y=0.5cm, hide axis, clip=false,
+\begin{axis}[width=\cdaxis, scale only axis, filter discard warning=false, y=0.5cm, hide axis, clip=false,
   x dir=reverse, y dir=reverse, xmin=%(xmin)g, xmax=%(xmax)g, ymin=-0.9, ymax=%(ymax).3f]
   \draw[thick] (axis cs:1,0) -- (axis cs:%(k)d,0);
   \pgfplotsinvokeforeach{1,...,%(k)d}{\draw (axis cs:#1,0) -- (axis cs:#1,-0.12) node[above, font=\footnotesize] {#1};}
@@ -318,13 +318,12 @@ PAIR_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{
 %% %(name)s: accuracy per dataset, %(n)d datasets; above the diagonal %(yl)s is better. Data: %(name)s.csv
 \begin{tikzpicture}
 \begin{axis}[width=0.46\linewidth, axis equal image, xmin=0, xmax=1, ymin=0, ymax=1,
-  xtick={0,0.2,...,1}, ytick={0,0.2,...,1}, xlabel={%(xl)s}, ylabel={%(yl)s}, tick label style={font=\footnotesize},
-  grid=major, grid style={dashed, gray!30}]
+  xtick={0,0.5,1}, ytick={0,0.5,1}, xlabel={%(xl)s}, ylabel={%(yl)s}, tick label style={font=\footnotesize},
+  grid=major, grid style={dashed, gray!30}, title style={font=\footnotesize, align=center},
+  title={Win %(win)d \quad Tie %(tie)d \quad Loss %(loss)d\\ Wilcoxon %(p)s}]
   \fill[green!50!black, opacity=0.08] (axis cs:0,0) -- (axis cs:0,1) -- (axis cs:1,1) -- cycle;
   \draw[red!70!black, thick] (axis cs:0,0) -- (axis cs:1,1);
   \addplot[only marks, mark=*, mark size=1.1pt, blue!60!black, fill opacity=0.7] table[col sep=comma, x=x, y=y] {\taskoneout %(name)s.csv};
-  \node[anchor=south east, font=\footnotesize, fill=white, draw=gray!50, align=left] at (rel axis cs:0.98,0.02)
-    {Win %(win)d \quad Tie %(tie)d \quad Loss %(loss)d\\ Wilcoxon %(p)s};
 \end{axis}
 \end{tikzpicture}
 """

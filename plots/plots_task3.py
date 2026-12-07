@@ -69,7 +69,7 @@ LENGTH_TEX = (
   scaled y ticks=false, yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2}]
   \addplot[only marks, mark=*, mark size=0.8pt, blue!60!black, fill opacity=0.4, draw opacity=0.4] table[col sep=comma, x=x, y=y] {\taskthreeout %(name)s.csv};
   \addplot[thick, black, mark=square*, mark size=2pt, nodes near coords, point meta=explicit symbolic,
-    every node near coord/.style={font=\footnotesize, anchor=south, fill=white, fill opacity=0.8, text opacity=1, inner sep=1pt}] table[col sep=comma, x=x, y=mean, meta=text] {\taskthreeout %(name)s_bins.csv};
+    every node near coord/.style={font=\scriptsize, anchor=south, fill=white, fill opacity=0.8, text opacity=1, inner sep=1pt}] table[col sep=comma, x=x, y=mean, meta=text] {\taskthreeout %(name)s_bins.csv};
   \addplot[red!70!black, thick, domain=%(x0)g:%(x1)g, samples=2] {0};
 \end{axis}
 \end{tikzpicture}
@@ -95,7 +95,7 @@ EXAMPLE_TEX = (
 %% needs \usepgfplotslibrary{groupplots}; channels min-max scaled inside the shown span. Data: %(name)s.csv
 \begin{tikzpicture}
 \begin{groupplot}[group style={group size=1 by %(panels)d, vertical sep=2pt, xticklabels at=edge bottom},
-  width=0.95\linewidth, height=2.4cm, xmin=%(x0)d, xmax=%(x1)d, ymin=-0.05, ymax=1.05, ytick=\empty,
+  width=0.95\linewidth, height=2.4cm, xmin=%(x0)d, xmax=%(x1)d, ymin=-0.05, ymax=1.05, ytick=\empty, scaled x ticks=false,
   tick label style={font=\footnotesize, /pgf/number format/1000 sep={}}, ylabel style={font=\footnotesize, rotate=-90, anchor=east}]
 %(plots)s
 \end{groupplot}
@@ -180,6 +180,10 @@ def summary(rows, group, specs, series, out, name):
     }
     secs = np.column_stack([seconds(rows, group, s, series) for s in specs])
     keep = ~np.isnan(vals["vus_pr"]).any(axis=1)
+    if (
+        not keep.any()
+    ):  # no series has every method (e.g. the flat ones, where SPARTAN-static fails)
+        return []
     recs = []
     for j, s in enumerate(specs):
         rec = dict(method=s[3])
@@ -219,7 +223,7 @@ def length_gain(rows, group, series, out):
                     mean="%.5f" % y[m].mean(),
                     wins="%.3f" % np.mean(y[m] > 0),
                     n=int(m.sum()),
-                    text="%d series: %d wins" % (m.sum(), np.sum(y[m] > 0)),
+                    text="%d of %d" % (np.sum(y[m] > 0), m.sum()),
                 )
             )  # no comma: pgfplots reads no quoted fields
     return [

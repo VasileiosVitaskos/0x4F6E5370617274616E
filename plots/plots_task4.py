@@ -78,13 +78,13 @@ TABLE_TEX = (
 
 WCURVE_TEX = (
     HEAD
-    + r"""%% %(name)s: mean TLB over datasets against word length, alphabet %(alpha)d. Data: %(name)s.csv
+    + r"""%% tlb_w: mean TLB over datasets against word length, one panel per alphabet. needs \usepgfplotslibrary{groupplots}. Data: tlb_w_a<alpha>.csv
 \begin{tikzpicture}
-\begin{axis}[width=0.48\linewidth, height=0.4\linewidth, xlabel={word length $w$}, ylabel={mean TLB}, title={$\alpha=%(alpha)d$},
-  ymin=0, ymax=1, grid=major, grid style={dashed, gray!30}, tick label style={font=\footnotesize},
-  legend style={font=\scriptsize, at={(0.02,0.98)}, anchor=north west}, cycle list name=exotic]
-%(plots)s
-\end{axis}
+\begin{groupplot}[group style={group size=%(cols)d by %(rows)d, horizontal sep=1.4cm, vertical sep=1.8cm}, width=0.48\linewidth, height=4.5cm,
+  xlabel={word length $w$}, ylabel={mean TLB}, ymin=0, ymax=1, grid=major, grid style={dashed, gray!30}, tick label style={font=\footnotesize},
+  title style={font=\footnotesize}, cycle list name=exotic, legend style={font=\scriptsize, legend columns=-1, at={(%(lx)s,1.3)}, anchor=south}]
+%(panels)s
+\end{groupplot}
 \end{tikzpicture}
 """
 )
@@ -219,6 +219,7 @@ def ucr(rows, out, counts):
         counts["bar"] += 1
     # TLB against w, one panel per alphabet, every configuration that ran
     tags = sorted({c for c, m in by if m == "tlb"})
+    panels = []
     for alpha in sorted({int(re.match(r"w\d+_a(\d+)_", t).group(1)) for t in tags}):
         recs, plots = [], []
         ws = sorted(
@@ -240,19 +241,29 @@ def ucr(rows, out, counts):
         if len(ws) < 2:
             continue
         name = "tlb_w_a%d" % alpha
-        for s in METHODS:
+        plots.append(r"\nextgroupplot[title={$\alpha=%d$}]" % alpha)
+        for s in METHODS:  # the legend once, in the first panel
             plots.append(
-                r"  \addplot+[thick, unbounded coords=jump] table[col sep=comma, x=w, y=%s] {\taskfourout %s.csv}; \addlegendentry{%s}"
-                % (s[0], name, s[3])
+                r"  \addplot+[thick, unbounded coords=jump] table[col sep=comma, x=w, y=%s] {\taskfourout %s.csv};%s"
+                % (s[0], name, r" \addlegendentry{%s}" % s[3] if not panels else "")
             )
-        files += [
-            p1._write(out, name + ".csv", recs),
+        files.append(p1._write(out, name + ".csv", recs))
+        panels.append("\n".join(plots))
+    if panels:
+        cols = min(2, len(panels))
+        files.append(
             p1._tex(
                 out,
-                name + ".tex",
-                WCURVE_TEX % dict(name=name, alpha=alpha, plots="\n".join(plots)),
-            ),
-        ]
+                "tlb_w.tex",
+                WCURVE_TEX
+                % dict(
+                    cols=cols,
+                    rows=(len(panels) + 1) // 2,
+                    lx="1.1" if cols == 2 else "0.5",
+                    panels="\n".join(panels),
+                ),
+            )
+        )
         counts["curve"] += 1
     # correctness: over every configuration and dataset, both must be 0
     total = defaultdict(lambda: [0, 0, 0])
