@@ -14,6 +14,7 @@
  */
 
 #define SPARTAN_EPS 1e-12
+#define ZNORM_FLAT 1e-8
 #define SPARTAN_DEG_TO_RAD 0.017453292519943295
 /* Biggest alphabet one letter position may have. Also the row stride of the
    cut-point table, so every position has the same amount of room. */

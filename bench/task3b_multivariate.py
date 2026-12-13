@@ -10,16 +10,14 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
-import task3a_anomaly as t3  # noqa: E402
-
 import onlinespartan as osp  # noqa: E402
+import task3a_anomaly as t3  # noqa: E402
 
 TASK = "task3b"
 WINDOW, W, ALPHA, LAM, K_NN = t3.WINDOW, t3.W, t3.ALPHA, t3.LAM, t3.K_NN
 THETA = 35.0  # [deg] the main one only: 3b compares bases, not thresholds
 MAX_D = 8
 ALARMS = (0.5, 1.0, 2.0)  # alarms = q * labelled points, for the 2x2 tables
-EPS = 1e-12  # SPARTAN_EPS, spartan.h:16
 
 
 def screen(items):
@@ -47,9 +45,8 @@ def load_series(path):
 
 
 def znormed(Xw):
-    """(n_win, d, WINDOW) windows, each channel slice z-normed as znorm_row (divide by m, + EPS)."""
-    Z = Xw - Xw.mean(axis=2, keepdims=True)
-    return Z / (np.sqrt((Z * Z).mean(axis=2, keepdims=True)) + EPS)
+    """(n_win, d, WINDOW) windows, each channel slice z-normed as znorm_row (common.znorm)."""
+    return common.znorm(Xw)
 
 
 def encoder(warmup, ring):
@@ -125,7 +122,9 @@ def kth_per_channel(reps, Zs, k_nn):
         np.concatenate([[True], change])
     )  # first window of each segment
     words = [r.words.astype(np.int64) for r in reps]
-    cache = {}  # (channel, epoch) -> (first row, letters of every later window in that epoch), each cut once
+    cache = (
+        {}
+    )  # (channel, epoch) -> (first row, letters of every later window in that epoch), each cut once
 
     def letters(c, e, idx):
         if (c, e) not in cache:

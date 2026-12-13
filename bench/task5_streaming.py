@@ -76,9 +76,7 @@ def epoch_bytes(rep):
 
 
 def znormed_windows(x):
-    Wn = np.lib.stride_tricks.sliding_window_view(x, WINDOW)[::STRIDE]
-    Z = Wn - Wn.mean(axis=1, keepdims=True)
-    return Z / (np.sqrt((Z * Z).mean(axis=1, keepdims=True)) + 1e-12)
+    return common.znorm(np.lib.stride_tricks.sliding_window_view(x, WINDOW)[::STRIDE])
 
 
 def exact_basis(Z):

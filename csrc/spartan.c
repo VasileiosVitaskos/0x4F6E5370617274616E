@@ -53,9 +53,13 @@ void znorm_row(double *x, int m) {
     variance += d * d;
   }
 
-  /* Divide by m, not m-1. The reference does the same, and matching it
-     matters more than the textbook choice. */
-  std_dev = sqrt(variance / m) + SPARTAN_EPS;
+  double sd = sqrt(variance / m);
+  if (sd <= ZNORM_FLAT * (1.0 + fabs(mean))) {
+    for (int i = 0; i < m; i++)
+      x[i] = 0.0;
+    return;
+  }
+  std_dev = sd + SPARTAN_EPS;
 
   double inv_std_dev = 1.0 / std_dev;
   for (int i = 0; i < m; i++) {
