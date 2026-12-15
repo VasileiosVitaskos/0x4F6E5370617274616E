@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Task 3, full: 3a on TSB-UAD at strides 25 and 1 and on TSB-AD-U at stride 25, 3b on TSB-AD-M. The two stride-25 runs and 3b share
-# the machine at once; stride 1 runs last on its own, with fewer processes (a series of 10^6 points is 10^6 windows of 100).
+# Task 3, full: 3a on TSB-UAD at strides 25 and 1 and on TSB-AD-U at stride 25, 3b on TSB-AD-M.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO TSB_DIR TSB_AD_U TSB_AD_M
 W=${WORKERS:-120}

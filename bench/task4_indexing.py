@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task 4: indexing with a lower bound: TLB and pruning on UCR (part ucr), TLB over time on long drifting streams (part drift)."""
+"""Task 4: Lower-bound indexing evaluation — TLB and exact 1-NN pruning on UCR (part ucr), and TLB/cost over time on long drifting streams (part drift)."""
 
 import argparse
 import os
@@ -16,41 +16,61 @@ from task1_classification import encoder  # noqa: E402
 import onlinespartan as osp  # noqa: E402
 
 TASK = "task4"
-ALPHAS = (2, 4, 8, 16)  # powers of 2: every letter a whole number of bits
-WORDS = tuple(range(4, 11))  # eval_tlb.py's word lengths 4..10
-MAIN = (8, 4)  # (w, alpha): 16 bits
-LAM = 0.5  # eval_tlb.py:136
-THETA = 35.0  # [deg]
+
+# Power-of-two alphabet sizes so every symbol occupies an integer number of bits.
+ALPHAS = (2, 4, 8, 16)
+
+# Word lengths 4..10 matching the reference TLB evaluation grid (eval_tlb.py).
+WORDS = tuple(range(4, 11))
+
+# Primary (word_length, alphabet_size) setting (16-bit words) used for quick runs and part drift.
+MAIN = (8, 4)
+
+# DAA parameter matching the reference TLB script (eval_tlb.py:136).
+LAM = 0.5
+
+# Primary subspace-drift angle threshold [degrees] for Online SPARTAN.
+THETA = 35.0
+
+# Lower-bound distance forms evaluated for Online SPARTAN.
 FORMS = ("search", "box", "join")
-WINDOW, STRIDE = 100, 25  # part drift
-MIN_WINDOWS = 5_000  # part drift: real series at least this long
-PER_FAMILY = (
-    5  # part drift: the longest of each TSB-UAD family, so no family outweighs the rest
-)
+
+# Sliding-window length and stride [points] for part drift.
+WINDOW, STRIDE = 100, 25
+
+# Minimum number of strided windows required for real TSB-UAD streams in part drift.
+MIN_WINDOWS = 5_000
+
+# Maximum number of longest series selected per TSB-UAD family to keep family representation balanced.
+PER_FAMILY = 5
+
+# Number of equal-interval checkpoints along each drifting stream where TLB and cumulative cost are measured.
 CHECKPOINTS = 20
-OFFLINE_THETA = 89.9  # [deg] the C allows below 90 only; with one fit and no drift no angle gets there: checked, one epoch
+
+# Near-90-degree threshold [degrees] preventing epoch splits during the single-epoch offline run.
+OFFLINE_THETA = 89.9
 
 
 def configs(profile):
+    """Builds the (word_length, alphabet_size) evaluation grid for part ucr: 1 setting for quick, or 28 for full."""
     grid = [MAIN] if profile == "quick" else [(w, a) for a in ALPHAS for w in WORDS]
     return [common.config(w, a, LAM, True, True) for w, a in grid]
 
 
 def tlb_ratio(LB, ED):
-    """MINDIST / ED per pair; 0 / 0 counts as 1, as eval_tlb.py:195-198."""
+    """Computes pairwise Tightness of Lower Bound (LB / ED), treating 0 / 0 as 1.0 per eval_tlb.py."""
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where((LB == 0) & (ED == 0), 1.0, LB / ED)
 
 
 def prune(LB, ED):
-    """(series read per query, wrong answers): candidates by rising bound, stop once the next bound reaches the best true distance."""
+    """Simulates exact 1-NN lower-bound pruning by scanning candidates in ascending LB order until the next LB reaches the best true distance."""
     order = np.argsort(LB, axis=1, kind="stable")
-    Ls, Es = np.take_along_axis(LB, order, axis=1), np.take_along_axis(
-        ED, order, axis=1
+    Ls, Es = (
+        np.take_along_axis(LB, order, axis=1),
+        np.take_along_axis(ED, order, axis=1),
     )
-    best = np.minimum.accumulate(
-        Es, axis=1
-    )  # best true distance after reading the first j+1
+    best = np.minimum.accumulate(Es, axis=1)
     stop = Ls[:, 1:] >= best[:, :-1]
     read = np.where(stop.any(axis=1), stop.argmax(axis=1) + 1, LB.shape[1])
     found = best[np.arange(len(LB)), read - 1]
@@ -59,7 +79,7 @@ def prune(LB, ED):
 
 
 def evaluate_ucr(job):
-    """One dataset under one configuration: TLB on test x test (eval_tlb.py), exact 1-NN pruning of test against train."""
+    """Evaluates test-by-test TLB and exact test-against-train 1-NN pruning on one (UCR dataset, configuration) pair."""
     name, cfg, args = job
     data = common.load_ucr(args.ucr_dir, name, args.spartan_repo)
     if data is None:
@@ -69,21 +89,20 @@ def evaluate_ucr(job):
     if cfg["k"] > m:
         return [common.row(TASK, name, cfg, error="k > m")]
     warmup, ring = common.ucr_warmup(len(X_tr))
-    stream, X_tr, y_tr = common.ucr_stream(
-        X_tr, y_tr, X_te, warmup
-    )  # as task 1: warm-up, train, test
+    # Shared deterministic stream order (warm-up, train, test) matching Task 1.
+    stream, X_tr, y_tr = common.ucr_stream(X_tr, y_tr, X_te, warmup)
     n_tr, n_te = len(X_tr), len(X_te)
     train, test = np.arange(n_tr), np.arange(n_tr, n_tr + n_te)
     repo = args.spartan_repo
-    rows, methods = (
-        [],
-        [],
-    )  # methods: (method, form, pairs(i0, i1) -> test rows i0..i1 x all test, test x train, seconds)
+    # Each entry in methods: (method_name, form, test_x_test_block_fn, test_x_train_fn, fit_seconds).
+    rows, methods = [], []
 
     def add(method, form, metric, value, seconds=0.0):
+        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def guarded(method, fn):
+        """Isolates per-method failures into an error row so remaining methods still complete."""
         try:
             fn()
         except Exception as exc:
@@ -98,6 +117,7 @@ def evaluate_ucr(job):
     frames = stream.reshape(-1)
 
     def online():
+        """Encodes the stream with Online SPARTAN and registers its three lower-bound distance forms."""
         method = "online_t%g" % THETA
         t = common.timer()
         rep = encoder(cfg, m, warmup, ring, THETA).encode(frames)
@@ -120,7 +140,7 @@ def evaluate_ucr(job):
             )
 
     def offline():
-        # train twice: the warm-up fits the one basis, the second copy and the test get words in it; ring past the end: no type 1
+        """Encodes the dataset in a single offline epoch (ring past stream end) and registers its lower-bound evaluator."""
         off_frames = np.vstack([X_tr, X_tr, X_te]).reshape(-1)
         t = common.timer()
         off = encoder(cfg, m, n_tr, 2 * n_tr + n_te + 1, OFFLINE_THETA).encode(
@@ -142,6 +162,7 @@ def evaluate_ucr(job):
         )
 
     def spartan(method, fit_on):
+        """Fits reference offline SPARTAN on fit_on and registers its MINDIST evaluators."""
         t = common.timer()
         clf = common.spartan_fit(repo, fit_on, cfg)
         W_tr, W_te = common.spartan_words(clf, X_tr), common.spartan_words(clf, X_te)
@@ -156,7 +177,7 @@ def evaluate_ucr(job):
         )
 
     def sax():
-        # SAX learns nothing from data: fitted on test it scores test x test, fitted on train test x train
+        """Registers reference SAX MINDIST evaluators for test-by-test TLB and test-against-train pruning."""
         t = common.timer()
         on_te = common.their_model(
             repo, "sax", cfg, "sax_mindist", X_te, np.zeros(n_te)
@@ -173,6 +194,7 @@ def evaluate_ucr(job):
         )
 
     def sfa():
+        """Fits reference SFA on training series and registers its MINDIST evaluators."""
         t = common.timer()
         words, W_tr, bp = common.sfa_fit(repo, cfg, X_tr)
         W_te = words(X_te)
@@ -195,6 +217,7 @@ def evaluate_ucr(job):
         guarded("sfa", sfa)
 
     def score_pruning(method, form, query, seconds, viol):
+        """Runs exact 1-NN pruning on test-against-train and records read fraction, errors, and total violations."""
         t = common.timer()
         LB = query()
         read, wrong = prune(LB, ED)
@@ -202,10 +225,8 @@ def evaluate_ucr(job):
         add(method, form, "wrong_answers", wrong)
         add(method, form, "violations", viol + common.violations(LB, ED))
 
-    # TLB over all test x test pairs, in row blocks so no n_te x n_te matrix is ever whole
-    acc = {
-        (mt, f): [0.0, 0, 0.0] for mt, f, *_ in methods
-    }  # sum of ratios, violations, seconds
+    # Accumulate test-by-test TLB in row blocks so a full n_te x n_te matrix is never materialized.
+    acc = {(mt, f): [0.0, 0, 0.0] for mt, f, *_ in methods}
     for i0, i1 in common.blocks(n_te, max(1, 2**22 // max(1, n_te))):
         ED = common.euclidean(repo, X_te[i0:i1], X_te)
         for method, form, pairs, _, _ in methods:
@@ -242,12 +263,12 @@ def evaluate_ucr(job):
 
 
 def windows(x):
-    """(n_win, WINDOW) z-normed windows at STRIDE, as the C's znorm_row (divide by m, + EPS)."""
+    """Extracts strided windows of length WINDOW and z-normalizes each row to match the C library's znorm_row."""
     return common.znorm(np.lib.stride_tricks.sliding_window_view(x, WINDOW)[::STRIDE])
 
 
 def evaluate_drift(job):
-    """One long stream: TLB of static, rebuilt batch and ours at CHECKPOINTS points, with each one's cost so far."""
+    """Tracks TLB and cumulative indexing cost at CHECKPOINTS intervals for static, rebuilt-batch, and Online SPARTAN."""
     name, cfg, args = job
     if name.startswith("synthetic/"):
         x, _ = synthetic.make(name.split("/", 1)[1])
@@ -259,9 +280,11 @@ def evaluate_drift(job):
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
+        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def ours(n_points):
+        """Encodes the first n_points of the stream with Online SPARTAN at stride STRIDE."""
         return osp.Encoder(
             WINDOW,
             cfg["k"],
@@ -287,9 +310,8 @@ def evaluate_drift(job):
     add("online_t%g" % THETA, "-", "epochs", len(rep.epochs))
     for c, (lo, hi) in enumerate(zip(edges[:-1], edges[1:]), 1):
         tag = "_t%02d" % c
-        block = np.arange(
-            lo, hi
-        )  # every pair inside the block of windows since the last checkpoint
+        # Evaluate pairwise TLB over all windows arriving since the previous checkpoint.
+        block = np.arange(lo, hi)
         ED = common.euclidean(repo, Z[block], Z[block])
         add("-", "-", "window" + tag, hi)
         W = common.spartan_words(static, Z[block])
@@ -299,10 +321,9 @@ def evaluate_drift(job):
             "tlb" + tag,
             tlb_ratio(common.spartan_mindist(repo, static, W, W), ED).mean(),
         )
+        # Re-fit and re-encode the entire prefix up to hi to measure cumulative batch-rebuild cost.
         t = common.timer()
-        clf = common.spartan_fit(
-            repo, Z[:hi], cfg
-        )  # rebuilt on everything so far, and the whole index encoded again
+        clf = common.spartan_fit(repo, Z[:hi], cfg)
         common.spartan_words(clf, Z[:hi])
         batch_cost += t()
         W = common.spartan_words(clf, Z[block])
@@ -313,7 +334,8 @@ def evaluate_drift(job):
             tlb_ratio(common.spartan_mindist(repo, clf, W, W), ED).mean(),
         )
         add("batch_rebuilt", "-", "cost" + tag, 0, batch_cost)
-        r = block - warmup  # our rows: the warm-up gets no words
+        # Offset indices by warmup since warm-up windows do not emit encoded words.
+        r = block - warmup
         for form in FORMS:
             LB = rep.distance(r, r, form=form, frames=x if form == "search" else None)
             add("online_t%g" % THETA, form, "tlb" + tag, tlb_ratio(LB, ED).mean())
@@ -323,29 +345,27 @@ def evaluate_drift(job):
                 "violations" + tag,
                 common.violations(LB, ED),
             )
+        # Time Online SPARTAN from scratch up to the current checkpoint prefix.
         t = common.timer()
-        ours(
-            STRIDE * (hi - 1) + WINDOW
-        )  # the stream up to this checkpoint, timed from scratch
+        ours(STRIDE * (hi - 1) + WINDOW)
         add("online_t%g" % THETA, "-", "cost" + tag, 0, t())
     return rows
 
 
 def long_series(tsb_dir):
-    """TSB-UAD series of MIN_WINDOWS windows to MAX_LEN points, the PER_FAMILY longest of each family, by line count."""
+    """Selects up to PER_FAMILY longest TSB-UAD series per family with length between MIN_WINDOWS and MAX_LEN."""
     need = WINDOW + STRIDE * (MIN_WINDOWS - 1)
     family = {}
     for name, path in t3.find_series("tsb-uad", tsb_dir):
         with open(path, "rb") as f:
-            n = sum(1 for _ in f) - 1  # header line: read_csv takes it as column names
+            n = sum(1 for _ in f) - 1  # Exclude header line from point count
         if need <= n <= t3.MAX_LEN:
-            family.setdefault(name.split("/")[0], []).append(
-                (-n, name)
-            )  # longest first, ties by name
+            family.setdefault(name.split("/")[0], []).append((-n, name))
     return [name for f in sorted(family) for _, name in sorted(family[f])[:PER_FAMILY]]
 
 
 def main():
+    """Parses CLI arguments and dispatches Task 4 for either UCR indexing (part ucr) or long drifting streams (part drift)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--part", choices=("ucr", "drift"), required=True)
@@ -369,8 +389,9 @@ def main():
     if args.part == "ucr":
         if not args.ucr_dir:
             ap.error("part ucr needs --ucr-dir or $UCR_DIR")
-        names, cfgs = common.ucr_names(args.ucr_dir, args.datasets), configs(
-            args.profile
+        names, cfgs = (
+            common.ucr_names(args.ucr_dir, args.datasets),
+            configs(args.profile),
         )
         print(
             "datasets  %d   configs %d   jobs %d"

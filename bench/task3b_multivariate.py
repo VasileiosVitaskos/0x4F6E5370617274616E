@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task 3b: multivariate anomaly detection (TSB-AD-M, d <= 8), one shared basis against one ONSPARTAN per channel."""
+"""Task 3b: Multivariate anomaly detection (TSB-AD-M, d <= 8), comparing a shared joint basis against independent per-channel encoders."""
 
 import argparse
 import os
@@ -10,23 +10,34 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
-import onlinespartan as osp  # noqa: E402
 import task3a_anomaly as t3  # noqa: E402
 
+import onlinespartan as osp  # noqa: E402
+
 TASK = "task3b"
+
+# Shared anomaly-detection parameters inherited from Task 3a.
 WINDOW, W, ALPHA, LAM, K_NN = t3.WINDOW, t3.W, t3.ALPHA, t3.LAM, t3.K_NN
-THETA = 35.0  # [deg] the main one only: 3b compares bases, not thresholds
+
+# Primary subspace-drift threshold [degrees]; Task 3b isolates basis sharing rather than sweeping thresholds.
+THETA = 35.0
+
+# Maximum channel count evaluated for joint-basis multivariate encoding.
 MAX_D = 8
-ALARMS = (0.5, 1.0, 2.0)  # alarms = q * labelled points, for the 2x2 tables
+
+# Alarm-budget multipliers (alarms = q * anomalous points) used to build paired 2x2 detection contingency tables.
+ALARMS = (0.5, 1.0, 2.0)
 
 
 def screen(items):
-    """Keeps d <= MAX_D, at most MAX_LEN points and some label 1; reads bytes, as task3a screen."""
+    """Filters multivariate series by scanning raw bytes to retain those with d <= MAX_D, length <= MAX_LEN, and at least one anomaly."""
     kept, wide, long_, clean = [], 0, 0, 0
     for name, path in items:
         with open(path, "rb") as f:
             raw = f.read()
-        d = raw[: raw.index(b"\n")].count(b",")  # header: d channels, then the label
+        d = raw[: raw.index(b"\n")].count(
+            b","
+        )  # Header has d channel columns plus one trailing label column
         if d > MAX_D:
             wide += 1
         elif raw.count(b"\n") - 1 > t3.MAX_LEN:
@@ -39,17 +50,18 @@ def screen(items):
 
 
 def load_series(path):
-    """(values (n, d), labels) as TSB-AD reads them: last column the label."""
+    """Loads multivariate channel values and binary anomaly labels following the TSB-AD CSV layout."""
     df = pd.read_csv(path).dropna()
     return df.iloc[:, :-1].values.astype(float), df.iloc[:, -1].astype(int).to_numpy()
 
 
 def znormed(Xw):
-    """(n_win, d, WINDOW) windows, each channel slice z-normed as znorm_row (common.znorm)."""
+    """Z-normalizes each channel slice of every window independently, matching the C library's znorm_row."""
     return common.znorm(Xw)
 
 
 def encoder(warmup, ring):
+    """Instantiates an Online SPARTAN encoder with per-window z-normalization enabled for multivariate channels."""
     return osp.Encoder(
         WINDOW,
         W,
@@ -59,16 +71,15 @@ def encoder(warmup, ring):
         warmup=warmup,
         ring_window=ring,
         theta_threshold_deg=THETA,
-        **common.OURS_UCR,  # window_znorm = true
+        **common.OURS_UCR,
     )
 
 
 def encode(Xw, warmup, ring):
-    """Xw (n_win, d, WINDOW) raw -> Representation; warm-up windows come first once more, as task3a."""
+    """Encodes strided multivariate windows by prepending warm-up windows to fit the initial basis before streaming."""
     rows = np.concatenate([Xw[:warmup], Xw])
-    frames = rows.transpose(0, 2, 1).reshape(
-        -1, Xw.shape[1]
-    )  # (rows * WINDOW, d): stride = WINDOW cuts them back
+    # Flatten to (rows * WINDOW, d) so stride=WINDOW reconstructs the exact window boundaries in C.
+    frames = rows.transpose(0, 2, 1).reshape(-1, Xw.shape[1])
     rep = encoder(warmup, ring).encode(frames)
     if len(rep.words) != len(Xw):
         raise RuntimeError("%d words for %d windows" % (len(rep.words), len(Xw)))
@@ -76,12 +87,12 @@ def encode(Xw, warmup, ring):
 
 
 def recut(rep, Zf, e, idx):
-    """Letters of the z-normed flat windows Zf[idx] in epoch e of rep."""
+    """Projects and quantizes z-normalized windows Zf[idx] into epoch e's basis and symbolic dictionary."""
     return t3.digitize(Zf[idx] @ rep.epochs[e]["basis"].T, rep.epochs[e])
 
 
 def check(rep, Zf):
-    """The C's words cut again here must agree, but for a projection sitting on a cut point (as task3a)."""
+    """Verifies that Python-side re-quantization reproduces the C library's words up to floating-point boundary ties."""
     words, ep = rep.words.astype(np.int64), rep.epoch_of
     for e in np.unique(ep):
         ix = np.flatnonzero(ep == e)
@@ -98,10 +109,11 @@ def check(rep, Zf):
 
 
 def kth_shared(rep, Zf, k_nn):
-    """One stream: task3a's kth_epochs over its epochs."""
+    """Computes k-th nearest cross-epoch L1 symbolic distances for a single shared-basis multivariate stream."""
     words, ep = rep.words.astype(np.int64), rep.epoch_of
 
     def word_of(e, idx):
+        """Returns words for window indices idx expressed in epoch e's basis and dictionary."""
         out = words[idx].copy()
         later = ep[idx] != e
         if later.any():
@@ -112,21 +124,17 @@ def kth_shared(rep, Zf, k_nn):
 
 
 def kth_per_channel(reps, Zs, k_nn):
-    """Joined words of d streams; a pair lives in each channel's epoch of its earlier window."""
-    # epochs are runs of time, so cutting time wherever any channel changes epoch gives segments in which
-    # every channel sits in one epoch: a segment then plays an epoch's part in kth_epochs, unchanged
-    eps = np.stack([r.epoch_of for r in reps], axis=1)  # (n_win, d)
+    """Computes k-th nearest cross-epoch L1 distances over concatenated per-channel words, evaluating each channel in its earlier epoch."""
+    # Partition time whenever any channel opens a new epoch so every channel holds a constant epoch within each segment.
+    eps = np.stack([r.epoch_of for r in reps], axis=1)
     change = np.any(np.diff(eps, axis=0) != 0, axis=1)
     seg = np.concatenate([[0], np.cumsum(change)])
-    first = np.flatnonzero(
-        np.concatenate([[True], change])
-    )  # first window of each segment
+    first = np.flatnonzero(np.concatenate([[True], change]))
     words = [r.words.astype(np.int64) for r in reps]
-    cache = (
-        {}
-    )  # (channel, epoch) -> (first row, letters of every later window in that epoch), each cut once
+    cache = {}  # Cache re-quantized suffixes per (channel, epoch) to avoid redundant projections
 
     def letters(c, e, idx):
+        """Returns cached channel-c words for indices idx re-quantized into epoch e."""
         if (c, e) not in cache:
             start = np.flatnonzero(eps[:, c] == e)[0]
             cache[c, e] = (
@@ -137,6 +145,7 @@ def kth_per_channel(reps, Zs, k_nn):
         return L[idx - start]
 
     def word_of(s, idx):
+        """Returns horizontally concatenated per-channel words for indices idx in segment s's epoch tuple."""
         parts = []
         for c in range(len(reps)):
             e = eps[first[s], c]
@@ -151,28 +160,30 @@ def kth_per_channel(reps, Zs, k_nn):
 
 
 def events_of(label):
-    """[(start, end)] of the runs of label 1, end exclusive."""
+    """Extracts contiguous anomaly intervals as (start, end) pairs with end exclusive."""
     edge = np.diff(np.concatenate([[0], label, [0]]))
     return list(zip(np.flatnonzero(edge == 1), np.flatnonzero(edge == -1)))
 
 
 def caught(score, events, n_alarms, order_tie):
-    """Per event: did one of its points fall among the n_alarms highest scores (ties broken by order_tie)?"""
+    """Checks for each anomaly event whether at least one of its points falls within the top n_alarms scores."""
     rank = np.lexsort(
         (order_tie, -score)
-    )  # highest score first, equal scores in a fixed random order
+    )  # Highest scores first; break ties deterministically
     flag = np.zeros(len(score), bool)
     flag[rank[:n_alarms]] = True
     return np.array([flag[a:b].any() for a, b in events])
 
 
 def prepared(X, stride):
-    """Windows of X (n, d) and what both methods share: (n_win, d, WINDOW) raw, z-normed, starts, warm-up, ring, k."""
+    """Extracts strided windows, per-channel z-normalizations, and shared streaming parameters for both methods."""
     Xw = np.ascontiguousarray(
         np.lib.stride_tricks.sliding_window_view(X, WINDOW, axis=0)[::stride]
     )
     n_win = len(Xw)
-    warmup = min(512, max(W + 4, n_win // 2))  # as task3a
+    warmup = min(
+        512, max(W + 4, n_win // 2)
+    )  # Guarantee at least half of all windows stream
     return dict(
         Xw=Xw,
         Z=znormed(Xw),
@@ -184,17 +195,17 @@ def prepared(X, stride):
 
 
 def shared(p):
-    """One stream over all channels -> (k-th neighbour distance per window, [Representation])."""
+    """Encodes all channels jointly in one Online SPARTAN basis and returns its k-th neighbor anomaly scores."""
     rep = encode(p["Xw"], p["warmup"], p["ring"])
     Zf = p["Z"].reshape(
         len(p["Xw"]), -1
-    )  # channel after channel, as the C unfolds a window
+    )  # Channel-major layout matching the C library's window flattening
     check(rep, Zf)
     return kth_shared(rep, Zf, p["k_nn"]), [rep]
 
 
 def per_channel(p):
-    """One stream per channel, words joined -> (k-th neighbour distance per window, reps)."""
+    """Encodes each channel with an independent Online SPARTAN stream and scores anomalies on concatenated words."""
     d = p["Xw"].shape[1]
     reps = [encode(p["Xw"][:, c : c + 1], p["warmup"], p["ring"]) for c in range(d)]
     Zs = [p["Z"][:, c] for c in range(d)]
@@ -207,7 +218,7 @@ METHODS = (("shared", shared), ("per_channel", per_channel))
 
 
 def evaluate(job):
-    """One series: its results rows; its events go to <out>/events/<series>."""
+    """Evaluates shared vs. per-channel encoding on one multivariate series and saves per-event detection tables."""
     name, cfg, args = job
     repo = args.spartan_repo
     X, label = load_series(os.path.join(args.tsb_dir, name))
@@ -218,6 +229,7 @@ def evaluate(job):
     rows, scores = [], {}
 
     def add(method, form, metric, value, seconds=0.0):
+        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     add("-", "-", "channels", d)
@@ -236,9 +248,8 @@ def evaluate(job):
 
     events = events_of(label)
     add("-", "-", "events", len(events))
-    tie = np.random.default_rng(common.SEED).permutation(
-        n
-    )  # one order for both methods
+    # Shared deterministic tie-breaker so paired event-detection comparisons remain unbiased.
+    tie = np.random.default_rng(common.SEED).permutation(n)
     table = {}
     for q in ALARMS:
         alarms = max(1, int(round(q * label.sum())))
@@ -261,6 +272,7 @@ def evaluate(job):
 
 
 def main():
+    """Parses CLI arguments, screens eligible multivariate series, and dispatches Task 3b."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--tsb-dir", **common.from_env("TSB_AD_M"))

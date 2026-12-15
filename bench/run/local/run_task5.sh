@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Task 5 pilot on this PC: the 4 synthetic streams, every 6th real one, and the multivariate runs. Timings: few workers, so they do not
-# fight over the cache; the numbers are for a first look, the cluster's are the ones for the paper.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO TSB_DIR
 W=${WORKERS:-2}

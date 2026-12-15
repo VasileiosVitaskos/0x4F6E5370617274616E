@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Task 5 on this PC: every long stream and the multivariate runs; it measures time, so it runs alone with few processes.
+# Task 5 : every long stream and the multivariate runs. It measures time, so it runs alone with few processes.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO TSB_DIR
 W=${WORKERS:-4}

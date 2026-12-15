@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Task 3 pilot on this PC: every 40th TSB-UAD series and every 20th TSB-AD-U one at stride 25, the two flat NASA series on their own,
-# every 10th TSB-AD-M series for 3b. A shard is a fixed spread over all collections, the same on every run.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO TSB_DIR
 W=${WORKERS:-$(nproc)}
@@ -10,7 +8,7 @@ step "task 3a  the flat NASA series"
 $PY bench/task3a_anomaly.py --archive tsb-uad --tsb-dir "$TSB_DIR" --stride 25 --out res/local/t3a_flat --workers "$W" \
   --datasets NASA-SMAP/A-1.test.out NASA-MSL/D-14.test.out
 RESULTS="res/local/t3a_uad_s25/results_1_of_40.csv res/local/t3a_flat/results.csv"
-if [[ ${PROFILE:-quick} == full ]]; then  # the stride-1 code path of the cluster, on the two short series
+if [[ ${PROFILE:-quick} == full ]]; then
   step "task 3a  the flat NASA series at stride 1"
   $PY bench/task3a_anomaly.py --archive tsb-uad --tsb-dir "$TSB_DIR" --stride 1 --out res/local/t3a_uad_s1 --workers "$W" \
     --datasets NASA-SMAP/A-1.test.out NASA-MSL/D-14.test.out

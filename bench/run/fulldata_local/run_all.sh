@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# All tasks on this PC, one at a time with every process (task 3 is most of the time), task 5 last; logs in res/fulldata_local/logs.
 source "$(dirname "$0")/../common.sh"
 TOTAL=${TOTAL:-12}
 LOGS=res/fulldata_local/logs

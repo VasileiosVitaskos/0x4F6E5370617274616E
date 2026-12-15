@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task 5: what streaming buys: memory, time and tracking against a rebuilt batch (part uni); a change seen only jointly and the cost of channels (part multi)."""
+"""Task 5: Streaming efficiency and multivariate scaling — memory, latency, and subspace tracking against batch rebuilds (part uni); joint correlation-shift detection and channel scaling cost (part multi)."""
 
 import argparse
 import os
@@ -11,25 +11,42 @@ from scipy.linalg import subspace_angles
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 import synthetic  # noqa: E402
-import task4_indexing as t4  # noqa: E402
 import task3a_anomaly as t3  # noqa: E402
+import task4_indexing as t4  # noqa: E402
 
 import onlinespartan as osp  # noqa: E402
 
 TASK = "task5"
-W, ALPHA, LAM, THETA = 8, 4, 0.5, 35.0  # task 4's main configuration
+
+# Primary encoding configuration inherited from Task 4 (word length, alphabet size, DAA lambda, angle threshold [deg]).
+W, ALPHA, LAM, THETA = 8, 4, 0.5, 35.0
+
+# Sliding-window length [points], stride [points], and initial warm-up / ring-buffer size [windows].
 WINDOW, STRIDE, WARMUP = 100, 25, 512
+
+# Number of evenly spaced checkpoints along each univariate stream for memory and subspace-tracking evaluation.
 CHECKPOINTS = 20
-MAX_TIMED = 50  # rebuilds timed per stream at most, evenly spread; a flat stream can open thousands of epochs (task 3, NASA A-1)
-OFFLINE_THETA = 89.9  # [deg] a rebuild keeps one basis, as task 4's OFFSPARTAN
+
+# Cap on evenly sampled epoch rebuilds timed per stream (extrapolated linearly when a stream opens more epochs).
+MAX_TIMED = 50
+
+# Near-90-degree threshold [degrees] preventing epoch splits during single-basis batch-rebuild timings.
+OFFLINE_THETA = 89.9
+
+# Channel counts evaluated in the multivariate scaling study (part multi).
 CHANNELS = (1, 2, 4, 8)
-CHANNEL_POINTS = 120_000  # [points] per channel in the cost-of-channels runs
+
+# Stream length [points] per channel in the multivariate scaling runs.
+CHANNEL_POINTS = 120_000
+
+# Complete list of multivariate benchmark runs: correlation-shift test/control plus channel-count sweep.
 MULTI = ["correlation/change", "correlation/none"] + [
     "channels/d%d" % d for d in CHANNELS
 ]
 
 
 def settings(d=1, warmup=WARMUP, ring=WARMUP, theta=THETA):
+    """Builds the Online SPARTAN parameter dictionary for d-channel streaming."""
     return dict(
         window=WINDOW,
         components=W,
@@ -45,47 +62,48 @@ def settings(d=1, warmup=WARMUP, ring=WARMUP, theta=THETA):
 
 
 def encode(x, rebase="pca", **kw):
-    """(Representation, seconds) of the whole stream in one C call per epoch."""
+    """Encodes an entire stream in C using the requested rebasing mode ('pca' or 'oja') and returns (Representation, seconds)."""
     t = common.timer()
     rep = osp.encode(x, settings(x.shape[1] if x.ndim == 2 else 1, **kw), rebase=rebase)
     return rep, t()
 
 
 def state_bytes(x, rebase):
-    """(bytes during the warm-up, bytes after it) of the C state, from a stream fed one window past the warm-up."""
+    """Measures the C streaming state footprint [bytes] during warm-up and in steady state immediately after warm-up."""
     d = x.shape[1] if x.ndim == 2 else 1
     frames = x.reshape(len(x), d)
     with osp.Stream(osp.settings_text(settings(d)), rebase=rebase) as s:
         warm = s.bytes()
         for i in range(WARMUP + 1):
-            s.push(
-                frames[i * STRIDE : i * STRIDE + WINDOW].T.reshape(-1)
-            )  # channel after channel, as the C unfolds a window
+            # Channel-major layout matching the C library's internal window unfolding.
+            s.push(frames[i * STRIDE : i * STRIDE + WINDOW].T.reshape(-1))
         return warm, s.bytes()
 
 
 def epoch_bytes(rep):
-    """Bytes each epoch adds outside the C: a dictionary, plus a basis when the basis is new (type 0 and 2)."""
+    """Computes the external metadata footprint [bytes] added by each epoch (dictionary plus basis for Type 0 and Type 2 epochs)."""
     k, m = rep.epochs[0]["basis"].shape
+    # Dictionary stores eigenvalues, bit allocations, alphabet sizes, and breakpoint cuts.
     dictionary = (
         k * 8
         + 2 * k * np.dtype(osp.C_INT).itemsize
         + k * rep.epochs[0]["bkpt"].shape[1] * 8
-    )  # ev, bits, alphabet, cuts
+    )
     return [dictionary + (k * m * 8 if e["type"] != 1 else 0) for e in rep.epochs]
 
 
 def znormed_windows(x):
+    """Extracts strided windows of length WINDOW and z-normalizes each row to match the C library's znorm_row."""
     return common.znorm(np.lib.stride_tricks.sliding_window_view(x, WINDOW)[::STRIDE])
 
 
 def exact_basis(Z):
-    """Top W directions of the centred windows: the exact PCA of the recent data."""
+    """Computes the exact top-W principal directions of the centered recent windows via SVD."""
     return np.linalg.svd(Z - Z.mean(axis=0), full_matrices=False)[2][:W]
 
 
 def evaluate_uni(job):
-    """One long stream: memory, time per window against two rebuilt batches, and the angle to the exact PCA, at CHECKPOINTS points."""
+    """Evaluates per-window latency, memory footprint, batch-rebuild cost, and subspace-tracking accuracy on one long univariate stream."""
     name, cfg, args = job
     x = (
         synthetic.make(name.split("/", 1)[1])[0]
@@ -95,6 +113,7 @@ def evaluate_uni(job):
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
+        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     rep, seconds = encode(x)
@@ -110,8 +129,9 @@ def evaluate_uni(job):
         add("online_t%g_%s" % (THETA, rebase), "-", "state_bytes_warmup", warm)
         add("online_t%g_%s" % (THETA, rebase), "-", "state_bytes", steady)
 
-    # the batch rebuilt at the moments we open epochs, on all data so far or on our ring only; timed is the fit alone (our C, same PCA),
-    # a lower bound for the batch: a real rebuild also encodes the whole index again
+    # Time batch PCA refits at the exact moments Online SPARTAN opens new epochs, using either
+    # all data seen so far (batch_all) or only the recent ring buffer (batch_ring).
+    # This times fitting alone (a conservative lower bound, excluding full-index re-encoding).
     t_all = t_ring = 0.0
     moments = rep.epochs[1:]
     timed = (
@@ -127,14 +147,11 @@ def evaluate_uni(job):
         else []
     )
     for e in timed:
-        upto = (
-            e["first_window"] * STRIDE + WINDOW - STRIDE
-        )  # points of the windows seen so far
+        upto = e["first_window"] * STRIDE + WINDOW - STRIDE
         prefix = x[:upto]
         n_seen = 1 + (len(prefix) - WINDOW) // STRIDE
-        _, s_all = encode(
-            prefix, warmup=n_seen, ring=WARMUP, theta=OFFLINE_THETA
-        )  # every window seen is warm-up: the fit, no words
+        # Set warmup = n_seen to measure exact batch PCA fit time without emitting words.
+        _, s_all = encode(prefix, warmup=n_seen, ring=WARMUP, theta=OFFLINE_THETA)
         ring_pts = x[max(0, upto - (WARMUP - 1) * STRIDE - WINDOW) : upto]
         _, s_ring = encode(
             ring_pts,
@@ -144,17 +161,14 @@ def evaluate_uni(job):
         )
         t_all += s_all
         t_ring += s_ring
-    scale = (
-        len(moments) / len(timed) if timed else 0.0
-    )  # all rebuilds from the timed ones when there are more than MAX_TIMED
+    scale = len(moments) / len(timed) if timed else 0.0
     t_all, t_ring = t_all * scale, t_ring * scale
     add("-", "-", "rebuilds_timed", len(timed))
-    # fits only: writing the words, which the batch pays as well, is not added to it
     add("batch_all", "-", "rebuild_seconds", t_all, t_all)
     add("batch_ring", "-", "rebuild_seconds", t_ring, t_ring)
     add("-", "-", "rebuilds", len(rep.epochs) - 1)
 
-    # memory and tracking at the checkpoints
+    # Evaluate cumulative memory and principal angles to exact recent PCA at CHECKPOINTS intervals.
     Z = znormed_windows(x)
     S = {
         r["method"].rsplit("_", 1)[1]: float(r["value"])
@@ -165,9 +179,7 @@ def evaluate_uni(job):
     edges = np.linspace(WARMUP, n_win, CHECKPOINTS + 1).astype(int)[1:]
     for c, t in enumerate(edges, 1):
         tag = "_t%02d" % c
-        e_now = (
-            int(np.searchsorted(first, t - 1, side="right")) - 1
-        )  # the epoch that wrote window t - 1
+        e_now = int(np.searchsorted(first, t - 1, side="right")) - 1
         add("-", "-", "window" + tag, t)
         for rebase in ("pca", "oja"):
             add(
@@ -176,25 +188,26 @@ def evaluate_uni(job):
                 "bytes" + tag,
                 S[rebase] + per_epoch[: e_now + 1].sum(),
             )
-        add(
-            "batch", "-", "bytes" + tag, ((t - 1) * STRIDE + WINDOW) * 8
-        )  # the raw points of the windows seen, kept once, to rebuild from
+        # Raw float64 points retained by a batch method to enable full rebuilds.
+        add("batch", "-", "bytes" + tag, ((t - 1) * STRIDE + WINDOW) * 8)
         exact = exact_basis(Z[max(0, t - WARMUP) : t])
         for method, e in (("online_t%g" % THETA, e_now), ("static", 0)):
+            # Record all W principal angles [degrees] sorted from smallest to largest.
             theta = np.sort(
                 np.degrees(subspace_angles(rep.epochs[e]["basis"].T, exact.T))
-            )  # all W principal angles, smallest first
+            )
             for i, a in enumerate(theta, 1):
                 add(method, "-", "angle%d_deg%s" % (i, tag), a)
     return rows
 
 
 def evaluate_multi(job):
-    """correlation/*: epochs of the shared basis and of one stream per channel; channels/d*: time and bytes per build."""
+    """Evaluates joint vs. per-channel epoch detection on correlation shifts and measures latency/memory scaling across channel counts."""
     name, cfg, args = job
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
+        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     kind, what = name.split("/")
@@ -209,9 +222,7 @@ def evaluate_multi(job):
             after = [w - cw for w in t2 if w >= cw]
             add("-", "-", "change_window", cw)
             add("shared", "-", "delay_windows", after[0] if after else -1)
-            add(
-                "shared", "-", "settled_windows", after[-1] if after else -1
-            )  # last epoch the change opened
+            add("shared", "-", "settled_windows", after[-1] if after else -1)
         per = [encode(X[:, c])[0] for c in range(X.shape[1])]
         add(
             "per_channel",
@@ -242,6 +253,7 @@ def evaluate_multi(job):
 
 
 def main():
+    """Parses CLI arguments and dispatches Task 5 for either univariate streaming trade-offs (part uni) or multivariate scaling (part multi)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--part", choices=("uni", "multi"), required=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task 2: clustering on the UCR archive, train and test merged, distances from words alone."""
+"""Task 2: Clustering on the UCR archive (train and test merged) using symbolic distances."""
 
 import argparse
 import os
@@ -22,10 +22,15 @@ import psax_csax  # noqa: E402
 from task1_classification import BOX_FORMS, encoder  # noqa: E402
 
 TASK = "task2"
-REPEATS = 10  # random_state 0..9 for k-medoids and k-means, mean reported (eval_clustering.py:206-213)
-SCORES = ("ri", "ari", "nmi")  # util/tools.py:617-619
 
-# (method, their metric, our form); SAX-VFD out: it picks features by comparing a train set with a test set
+# Number of random initializations (seeds 0..9) averaged for k-medoids and k-means, matching the SPARTAN protocol.
+REPEATS = 10
+
+# Clustering quality metrics: Rand Index, Adjusted Rand Index, and Normalized Mutual Information.
+SCORES = ("ri", "ari", "nmi")
+
+# Reference baselines: (method_name, reference_metric, output_form).
+# SAX-VFD is excluded because its feature selection requires a separate train/test split.
 THEIRS = (
     ("sax", "sax_mindist", "mindist"),
     ("sax", "symbolic_l1", "l1"),
@@ -39,6 +44,7 @@ THEIRS = (
 
 
 def scores(y, labels):
+    """Computes Rand Index, Adjusted Rand Index, and Normalized Mutual Information against ground-truth labels."""
     return np.array(
         [
             rand_score(y, labels),
@@ -49,19 +55,19 @@ def scores(y, labels):
 
 
 def cut(Z, k):
-    """Labels after the first n-k merges of Z in Z's order: sklearn's cut (_hc_cut); scipy's cut_tree re-sorts tied heights and differs."""
+    """Extracts k flat cluster labels by following the first n-k merges of linkage matrix Z in exact merge order."""
+    # Matches scikit-learn's _hc_cut tie-breaking behavior rather than scipy's cut_tree re-sorting.
     n = len(Z) + 1
     parent = list(range(n))
 
     def find(x):
+        """Returns the disjoint-set root of node x with path halving."""
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
 
-    rep = list(range(n)) + [0] * (
-        n - 1
-    )  # node n+i -> a leaf of the cluster merge i made
+    rep = list(range(n)) + [0] * (n - 1)
     for i in range(n - k):
         a, b = find(rep[int(Z[i, 0])]), find(rep[int(Z[i, 1])])
         parent[b] = a
@@ -70,7 +76,7 @@ def cut(Z, k):
 
 
 def fill(n, block):
-    """n x n from block(i0, i1) -> (i1 - i0, i1): rows i0..i1 against every column before i1, the upper half mirrored."""
+    """Assembles a symmetric n x n distance matrix by evaluating only the lower triangle in memory-bounded blocks."""
     D = np.empty((n, n))
     for i0, i1 in common.blocks(n, common._rows_for(n, 1)):
         B = block(i0, i1)
@@ -80,7 +86,7 @@ def fill(n, block):
 
 
 def ucr_size(ucr_dir, name):
-    """Series in TRAIN + TEST: data lines after @data, counted without parsing."""
+    """Counts total series across TRAIN and TEST .ts files without parsing numerical values, for size filtering."""
     n = 0
     for part in ("TRAIN", "TEST"):
         path = os.path.join(ucr_dir, name, "%s_%s.ts" % (name, part))
@@ -95,7 +101,7 @@ def ucr_size(ucr_dir, name):
 
 
 def evaluate(job):
-    """One dataset under one configuration: its results rows."""
+    """Runs all eligible clustering baselines on one (UCR dataset, configuration) pair and returns its result rows."""
     name, cfg, args = job
     data = common.load_ucr(args.ucr_dir, name, args.spartan_repo)
     if data is None:
@@ -103,26 +109,27 @@ def evaluate(job):
     X_tr, y_tr, X_te, y_te = data
     X, y = np.vstack([X_tr, X_te]), np.concatenate([y_tr, y_te])
     perm = np.random.default_rng(common.SEED).permutation(len(X))
-    X, y = X[perm], y[perm]  # one order for every method; no labels used from here on
+    # All methods see the same deterministic stream order; labels are used solely for final evaluation.
+    X, y = X[perm], y[perm]
     n, m = X.shape
     if cfg["k"] > m:
         return [common.row(TASK, name, cfg, error="k > m")]
     n_clusters = len(np.unique(y))
 
     warmup, ring = common.ucr_warmup(n)
-    stream = np.vstack(
-        [X[:warmup], X]
-    )  # the warm-up fits the first basis and gets no words: its series come again
+    # Warm-up series initialize the first basis without emitting words, then reappear in the encoded stream.
+    stream = np.vstack([X[:warmup], X])
     frames = stream.reshape(-1)
     others = cfg["first_alpha"]
     repo = args.spartan_repo
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
+        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def guarded(method, form, fn):
-        """fn() writes its own rows; if it raises, one error row instead and the other methods go on."""
+        """Isolates per-method failures into an error row so remaining methods still complete."""
         try:
             fn()
         except Exception as exc:
@@ -138,7 +145,7 @@ def evaluate(job):
             )
 
     def cluster(method, form, block, t_fit):
-        """Six rows: 10 k-medoids runs (mean) and complete linkage on one matrix; seconds = fit + matrix."""
+        """Evaluates 10-run mean FasterPAM k-medoids and complete-linkage hierarchical clustering on one distance matrix."""
         t = common.timer()
         D = fill(n, block)
         seconds = t_fit + t()
@@ -160,7 +167,7 @@ def evaluate(job):
             axis=0,
         )
         cond = squareform(D, checks=False)
-        del D  # one n x n alive per worker: linkage copies the condensed half once more
+        del D  # Release full n x n matrix before linkage allocates its working copy
         hc = scores(y, cut(linkage(cond, "complete"), n_clusters))
         del cond
         for s, v in zip(SCORES, pam):
@@ -170,9 +177,11 @@ def evaluate(job):
 
     add("-", "-", "n", n)
     add("-", "-", "clusters", n_clusters)
-    if cfg["first_w"] and cfg["k"] == common.W_MAIN:  # raw data: once per dataset
+    # Raw-data k-means reference baseline, evaluated once per dataset.
+    if cfg["first_w"] and cfg["k"] == common.W_MAIN:
 
         def kmeans():
+            """Evaluates 10-run mean k-means directly on the raw z-normalized series."""
             t = common.timer()
             res = np.mean(
                 [
@@ -193,6 +202,7 @@ def evaluate(job):
         guarded("-", "-", kmeans)
 
     def online(theta):
+        """Encodes the stream with Online SPARTAN at angle threshold theta and clusters all distance forms."""
         method = "online_t%g" % theta
         t = common.timer()
         rep = encoder(cfg, m, warmup, ring, theta).encode(frames)
@@ -203,7 +213,7 @@ def evaluate(job):
         add(method, "-", "epochs_t1", sum(e["type"] == 1 for e in new))
         add(method, "-", "epochs_t2", sum(e["type"] == 2 for e in new))
         add(method, "-", "worst_noise_deg", np.degrees(rep.stats["worst_noise"]))
-        # one metric per matrix (not "both"): two n x n at once would break the memory plan
+        # Evaluate MINDIST and L1 sequentially so only one n x n distance matrix is resident in RAM.
         for form, metric in (("search", "mindist"), ("l1", "l1")):
             cluster(
                 method,
@@ -231,12 +241,12 @@ def evaluate(job):
         guarded("online_t%g" % theta, "-", lambda: online(theta))
 
     def offline():
+        """Evaluates the single-epoch offline variant by warming up on all series before encoding the second copy."""
         t = common.timer()
         off_frames = np.vstack([X, X]).reshape(-1)
         off = encoder(cfg, m, n, max(16, n), common.THETA).encode(off_frames)
         t_encode = t()
-        add("offline", "-", "epochs", len(off.epochs))  # must be 1
-        # words of the second copy are rows 0..n-1, all in one epoch
+        add("offline", "-", "epochs", len(off.epochs))
         for form, metric in (("search", "mindist"), ("l1", "l1")):
             cluster(
                 "offline",
@@ -254,6 +264,7 @@ def evaluate(job):
     guarded("offline", "-", offline)
 
     def spartan(method, fit_on):
+        """Fits reference offline SPARTAN on fit_on and evaluates clustering on both MINDIST and symbolic L1."""
         t = common.timer()
         clf = common.spartan_fit(repo, fit_on, cfg)
         W = common.spartan_words(clf, X)
@@ -268,14 +279,16 @@ def evaluate(job):
             method, "l1", lambda i0, i1: common.symbolic_l1(W[i0:i1], W[:i1]), t_fit
         )
 
+    # Compare against offline SPARTAN fitted on the full dataset (batch) and on warm-up only (static).
     guarded("spartan_batch", "-", lambda: spartan("spartan_batch", X))
     guarded("spartan_static", "-", lambda: spartan("spartan_static", X[:warmup]))
 
     def their(method, metric, form):
+        """Fits a reference baseline on X and evaluates clustering on the lower triangle of its distance matrix."""
         t = common.timer()
         dist = common.their_model(repo, method, cfg, metric, X, y)
         t_fit = t()
-        # their predict always scores against all n: the half past i1 is dropped
+        # Slice to the lower triangle (:i1) since the reference predict() scores against all n series.
         cluster(method, form, lambda i0, i1: dist(X[i0:i1])[:, :i1], t_fit)
 
     for method, metric, form in THEIRS:
@@ -283,6 +296,7 @@ def evaluate(job):
             guarded(method, form, lambda: their(method, metric, form))
 
     def sax_family(method):
+        """Fits pSAX or cSAX cutlines on X and evaluates clustering on both MINDIST and symbolic L1."""
         t = common.timer()
         if method == "psax":
             cutlines = psax_csax.psax_fit(X, cfg["k"], cfg["alpha"], common.SEED)
@@ -309,6 +323,7 @@ def evaluate(job):
 
 
 def main():
+    """Parses CLI arguments, filters UCR datasets by size, and dispatches Task 2."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--ucr-dir", **common.from_env("UCR_DIR"))
@@ -331,7 +346,7 @@ def main():
         for d in common.ucr_names(args.ucr_dir, args.datasets)
         if args.n_min <= ucr_size(args.ucr_dir, d) <= hi
     ]
-    # quick runs the authors' clustering pair (5.4), the one plots_task2 reads, not task 1's classification pair
+    # Quick profile uses the SPARTAN paper's clustering setting (w=12, alpha=4, lambda=0.2; Section 5.4).
     cfgs = (
         common.configs("full")
         if args.profile == "full"

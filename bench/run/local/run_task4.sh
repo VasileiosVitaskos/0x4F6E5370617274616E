@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Task 4 pilot on this PC: TLB and pruning on the task 1 datasets, main configuration (PROFILE=full: every configuration); TLB over time on the 4 synthetic streams and every 6th real one.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO UCR_DIR TSB_DIR
 W=${WORKERS:-$(nproc)}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Task 5: timings, so this one runs alone on the machine with few processes: 8 for the 34 long streams, 1 for the multivariate runs.
-# Every timing is single-threaded C, ours and the rebuilt batch alike (common.py pins the BLAS and numba threads to 1).
+# Task 5: timings, so this one runs alone only after 1-4 are finished and with a few processes: 8 for the 34 long streams, 1 for the multivariate runs.
+# Every timing is single-threaded C, ours and the rebuilt batch alike common.py pins the BLAS and numba threads to 1.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO TSB_DIR
 W=${WORKERS:-8}

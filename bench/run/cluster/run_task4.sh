@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Task 4, full: TLB and pruning on all 128 UCR datasets over the 28 configurations (alpha 2..16, w 4..10), and TLB over time on the
-# 30 real streams (5 per family) plus the 4 synthetic ones; the drift part runs alongside, at most one process per stream.
+# 30 real streams (5 per family) plus the 4 synthetic ones, the drift part runs alongside, at most one process per stream.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO UCR_DIR TSB_DIR
 W=${WORKERS:-120}

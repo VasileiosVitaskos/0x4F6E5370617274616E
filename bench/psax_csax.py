@@ -1,58 +1,44 @@
-"""pSAX and cSAX in Python: a port of the authors' MATLAB code.
+"""Python port of pSAX and cSAX for distribution-agnostic symbolic baselines.
 
-    K. Bountrogiannis, G. Tzagkarakis and P. Tsakalides, "Distribution
-    Agnostic Symbolic Representations for Time Series Dimensionality
-    Reduction and Online Anomaly Detection", IEEE TKDE, 2022.
-    MATLAB: github.com/kbountro/pSAX, github.com/kbountro/cSAX (GPL v3)
+Adapted from the official MATLAB implementations (GPL v3) by:
+    K. Bountrogiannis, G. Tzagkarakis, and P. Tsakalides,
+    "Distribution Agnostic Symbolic Representations for Time Series
+    Dimensionality Reduction and Online Anomaly Detection," IEEE TKDE, 2022.
+    Repositories: github.com/kbountro/pSAX, github.com/kbountro/cSAX
 
-This file follows their pSAX_overlap.m and cSAX_overlap.m, and the helpers
-they call, line by line: each window z-normed on its own, PAA, cut lines
-learned from the training windows' PAA values, then SAX letters.
-
-    pSAX  cut lines from a Lloyd-Max quantizer on a kernel density estimate
-          (Epanechnikov kernel, their bandwidth rule), started by k-means++
-    cSAX  cut lines halfway between Mean-Shift cluster centres; the number
-          of letters is chosen by the data, not given
-
-Where MATLAB and numpy differ by default, MATLAB's choice is kept: std with
-n-1, prctile's midpoint rule (numpy 'hazen'), round half away from zero.
-Their random draws (k-means++, Mean-Shift seeds) take a seeded generator.
-
-One deviation, needed for the lower bound: cSAX's centres are sorted before
-the cut lines are taken between neighbours. Their code takes them in the
-order Mean-Shift found them, which can give cut lines out of order.
-
-Being a port of GPL v3 code, this file is GPL v3.
+Preserves MATLAB numerical conventions (n-1 std, 'hazen' percentiles,
+round-half-away-from-zero) with seeded RNG for reproducibility, and sorts
+cSAX cluster centers so learned cutlines remain ordered for MINDIST.
+Licensed under GPL v3.
 """
 
 import numpy as np
 
-NORM_THRESH = 0.001  # timeseries2symbol.m: below this spread, centre only
+# Spread threshold below which a window is only mean-centered (matches timeseries2symbol.m).
+NORM_THRESH = 0.001
 
-# MATLAB's trapz; numpy 2 renamed it trapezoid
+# Compatibility alias for NumPy 2.x (which renamed np.trapz to np.trapezoid).
 _trapz = getattr(np, "trapezoid", None) or np.trapz
 
 
 def _round(x):
-    """MATLAB round: half away from zero (numpy's goes to even)."""
+    """Rounds half-away-from-zero to match MATLAB's round() rather than NumPy's round-to-even."""
     return np.sign(x) * np.floor(np.abs(x) + 0.5)
 
 
 def _std(x):
-    """MATLAB std: normalised by n - 1."""
+    """Computes sample standard deviation (ddof=1) to match MATLAB's std()."""
     return float(np.std(x, ddof=1)) if len(x) > 1 else 0.0
 
 
 def _iqr(x):
-    """MATLAB iqr: prctile's midpoint rule, numpy method 'hazen'."""
+    """Computes interquartile range using MATLAB's midpoint percentile rule ('hazen')."""
     q75, q25 = np.percentile(x, [75, 25], method="hazen")
     return float(q75 - q25)
 
 
 def znorm(windows):
-    """Each window z-normed on its own as timeseries2symbol.m does: std with
-    n - 1, and a window whose std is under NORM_THRESH only centred.
-    (n, m) -> (n, m)."""
+    """Z-normalizes each window independently (ddof=1), only centering windows below NORM_THRESH."""
     X = np.asarray(windows, dtype=float)
     mean = X.mean(axis=1, keepdims=True)
     sd = X.std(axis=1, ddof=1, keepdims=True)
@@ -61,9 +47,7 @@ def znorm(windows):
 
 
 def paa(windows, w):
-    """tsPAA.m on every row: the means of w equal pieces. When w does not
-    divide m, every point is repeated w times first, so the pieces are
-    exact fractions (Keogh's way). (n, m) -> (n, w)."""
+    """Computes Piecewise Aggregate Approximation of each window, using exact fractional splits when w does not divide m."""
     X = np.asarray(windows, dtype=float)
     n, m = X.shape
     if m == w:
@@ -74,19 +58,13 @@ def paa(windows, w):
 
 
 def letters(windows, w, cutlines):
-    """SAX letters of windows with the given cut lines, as their
-    map_to_string: the letter is the number of cut lines <= the PAA value
-    (0-based). (n, m) -> (n, w) ints."""
+    """Maps raw windows to 0-based SAX symbol indices via per-window z-norm, PAA, and cutline binning."""
     P = paa(znorm(windows), w)
     return np.searchsorted(np.asarray(cutlines), P, side="right")
 
 
 def mindist(Wq, Wc, cutlines, m):
-    """The SAX lower bound with these cut lines, for windows of m points
-    and words of w letters: neighbouring letters are 0 apart, letters r < c
-    further apart are cut[c-1] - cut[r] apart, and
-        MINDIST = sqrt(m / w) * sqrt(sum_j gap_j^2)
-    (len(Wq), len(Wc))."""
+    """Computes the exact SAX MINDIST lower bound for arbitrary learned cutlines in 100-query blocks."""
     cut = np.asarray(cutlines, dtype=float)
     a = len(cut) + 1
     gap = np.zeros((a, a))
@@ -102,20 +80,11 @@ def mindist(Wq, Wc, cutlines, m):
     return np.sqrt(m / w) * np.sqrt(out)
 
 
-# --------------------------------------------------------------------------
-# pSAX
-# --------------------------------------------------------------------------
+# --- pSAX ---
 
 
 def _ksdensity_epanechnikov(y, npoints):
-    """ksdensity(y, 'npoints', npoints, 'Kernel', 'epanechnikov') with their
-    bandwidth (mvksdensity.m): sig = min(std, iqr / 1.34), then
-        u = sig * 2.3449 * n^(-1/5)
-    The grid spans [min - sqrt(5) u, max + sqrt(5) u]; the kernel has unit
-    variance, K(z) = 0.75 (1 - z^2 / 5) / sqrt(5) for |z| < sqrt(5), and
-        f(x) = (1 / (n u)) * sum_i K((x - y_i) / u)
-    K is a quadratic in x, so f comes from prefix sums of 1, y, y^2 over the
-    points within sqrt(5) u of each x. Returns (f, x)."""
+    """Evaluates MATLAB's Epanechnikov kernel density estimate on a uniform grid using O(n) prefix sums."""
     y = np.sort(np.asarray(y, dtype=float))
     n = len(y)
     sig = min(_std(y), _iqr(y) / 1.34)
@@ -130,14 +99,13 @@ def _ksdensity_epanechnikov(y, npoints):
     lo = np.searchsorted(y, x - a * u, side="right")
     hi = np.searchsorted(y, x + a * u, side="left")
     cnt, sy, syy = s0[hi] - s0[lo], s1[hi] - s1[lo], s2[hi] - s2[lo]
-    sq = cnt * x * x - 2.0 * x * sy + syy  # sum of (x - y_i)^2 in the window
+    sq = cnt * x * x - 2.0 * x * sy + syy
     f = 0.75 / a * (cnt - 0.2 * sq / (u * u)) / (n * u)
     return np.maximum(f, 0.0), x
 
 
 def _kmeanspp(X, k, rng):
-    """kmeanspp.m on 1-D data: one pass of the k-means++ draws (their loop
-    runs once). Returns the k centres, unsorted."""
+    """Selects k initial 1D quantizer codewords using one seeded k-means++ pass matching MATLAB."""
     X = np.asarray(X, dtype=float)
     C = [X[int(_round(rng.random() * (len(X) - 1)))]]
     L = np.zeros(len(X), dtype=int)
@@ -153,17 +121,13 @@ def _kmeanspp(X, k, rng):
 
 
 def _lloydmax(f, x, ncodewords, init):
-    """lloydmax.m with initial codewords: up to 100 rounds of bounds halfway
-    between codewords, then each codeword the centroid of f over its
-    interval (trapezoids on the grid x). Returns the bounds b of the last
-    round, as theirs does."""
+    """Refines quantization cutlines via up to 100 Lloyd-Max iterations over a discrete PDF grid."""
     tol, tol2 = 1e-7, np.finfo(float).eps * (x[-1] - x[0])
     C = np.array(init, dtype=float)
     prev_C = np.zeros(ncodewords)
     nx = len(x)
 
     def nearest(v):
-        # [~, i] = min(abs(v - x)) on a sorted grid, first index on a tie
         j = int(np.clip(np.searchsorted(x, v), 1, nx - 1))
         return j - 1 if abs(v - x[j - 1]) <= abs(x[j] - v) else j
 
@@ -204,9 +168,7 @@ def _lloydmax(f, x, ncodewords, init):
 
 
 def psax_fit(train_windows, w, alphabet, seed=0):
-    """pSAX cut lines (alphabet - 1 of them) from the training windows:
-    PAA values of the z-normed windows, their density, Lloyd-Max started by
-    k-means++. npoints = the number of raw training samples, as theirs."""
+    """Learns pSAX cutlines from training windows via Epanechnikov KDE, seeded k-means++, and Lloyd-Max."""
     T = paa(znorm(train_windows), w).ravel(order="F")
     f, x = _ksdensity_epanechnikov(T, np.asarray(train_windows).size)
     rng = np.random.default_rng(seed)
@@ -214,14 +176,11 @@ def psax_fit(train_windows, w, alphabet, seed=0):
     return _lloydmax(f, x, alphabet, init)
 
 
-# --------------------------------------------------------------------------
-# cSAX
-# --------------------------------------------------------------------------
+# --- cSAX ---
 
 
 def _gaussfun(x, d, bw):
-    """gaussfun.m: the weighted mean of x under a Gaussian kernel read from
-    a table of 1001 ticks over [0, bw^2] (d: squared distances)."""
+    """Computes a Gaussian-kernel weighted mean over neighbors using a 1001-entry lookup table."""
     ns = 1000
     xs = np.linspace(0.0, bw * bw, ns + 1)
     kfun = np.exp(-xs / (2.0 * bw * bw))
@@ -230,8 +189,7 @@ def _gaussfun(x, d, bw):
 
 
 def _meanshift(points, multi_factor, rng):
-    """HGMeanShiftCluster.m on 1-D data with the 'gaussian' kernel. Returns
-    the cluster centres in the order found."""
+    """Finds 1D density modes via seeded Gaussian Mean-Shift clustering matching HGMeanShiftCluster.m."""
     P = np.asarray(points, dtype=float)
     n = len(P)
     sig = min(_std(P), _iqr(P) / 1.34)
@@ -266,8 +224,7 @@ def _meanshift(points, multi_factor, rng):
                 if merge >= 0:
                     nc, no = len(mine), len(members[merge])
                     members[merge] = sorted(set(members[merge]) | set(mine))
-                    # as theirs: the merged centre weighs this cluster's
-                    # last two means, not the old centre
+                    # Matches HGMeanShiftCluster.m merge update weighting the last two means.
                     centres[merge] = mean * nc / (nc + no) + old * no / (nc + no)
                 else:
                     centres.append(mean)
@@ -278,11 +235,7 @@ def _meanshift(points, multi_factor, rng):
 
 
 def csax_fit(train_windows, w, seed=0, multi_factor=4.0):
-    """cSAX cut lines from the training windows: Mean-Shift on the PAA
-    values (multi_factor 4, as their cSAX_overlap.m; halved while fewer
-    than two clusters come out, down to 0.5), cut lines halfway between
-    neighbouring centres. If Mean-Shift still finds one cluster, the SAX
-    cut lines for 3 letters, as theirs."""
+    """Learns data-driven cSAX cutlines halfway between sorted Mean-Shift centers, falling back to 3-letter SAX if 1 cluster."""
     T = paa(znorm(train_windows), w).ravel(order="F")
     rng = np.random.default_rng(seed)
     centres = _meanshift(T, multi_factor, rng)

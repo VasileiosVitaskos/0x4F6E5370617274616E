@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Task 2, full sweep, in two passes by size: the n x n matrix of a dataset with n series is 8 n^2 bytes per process
-# (n = 4000: 128 MB; n = 24000: 4.6 GB), so the large ones run with few processes.
+# (n = 4000: 128 MB, n = 24000: 4.6 GB), so the large ones run with few processes.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO UCR_DIR
 W=${WORKERS:-120}
