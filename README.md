@@ -74,6 +74,14 @@ their default values are defined in the C library (`csrc/config.c` and
 `config_default_mv` in `csrc/spartan.c`); `Stream.settings()` returns the
 values resolved for a run.
 
+## Example notebook
+
+`notebooks/OnspartanLibPresentation.ipynb` encodes a synthetic stream whose
+frequencies change halfway, and shows the epochs that open and the words of
+each epoch.
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/VasileiosVitaskos/0x4F6E5370617274616E/blob/lib/notebooks/OnspartanLibPresentation.ipynb)
+
 ## Testing
 
 ```bash
@@ -109,6 +117,7 @@ outputs of the tasks.
 ```text
 csrc/             C library and command-line driver
 onlinespartan/    Python package (ctypes binding to the C library)
+notebooks/        example notebook
 bench/            evaluation tasks and baseline ports
 bench/run/        scripts that run the tasks
 plots/            figures and tables from the evaluation outputs
