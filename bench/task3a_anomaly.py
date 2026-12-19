@@ -49,7 +49,6 @@ TSB_UAD = (
     "KDD21",
 )
 
-# Byte pattern detecting at least one positive anomaly label (1) in the trailing column.
 ANOMALY = re.compile(rb",\s*1(\.0*)?\s*(\r?\n|$)")
 
 
@@ -201,7 +200,7 @@ def evaluate(job):
     n_win = len(X)
     warmup = min(
         512, max(W + 4, n_win // 2)
-    )  # Guarantee at least half of all windows stream
+    )
     ring = max(W + 4, warmup)
     rows = []
 
@@ -229,7 +228,6 @@ def evaluate(job):
 
     add("-", "-", "n_windows", n_win)
     add("-", "-", "warmup", warmup)
-    # Warm-up windows initialize the first basis without emitting words, then reappear in the encoded stream.
     frames = np.vstack([Xr[:warmup], Xr]).reshape(-1)
 
     def online(theta):
@@ -240,7 +238,6 @@ def evaluate(job):
         if len(rep.words) != n_win:
             raise RuntimeError("%d words for %d windows" % (len(rep.words), n_win))
         words, ep = rep.words.astype(np.int64), rep.epoch_of
-        # Verify that Python-side re-quantization reproduces the C library's words up to floating-point boundary ties.
         for e in np.unique(ep):
             ix = np.flatnonzero(ep == e)
             Ye = Xr[ix] @ rep.epochs[e]["basis"].T
@@ -297,7 +294,6 @@ def evaluate(job):
         clf = common.spartan_fit(repo, fit_on, cfg)
         scored(method, "l1", their_knn(repo, common.spartan_words(clf, X), "l1"), t())
 
-    # Compare against offline SPARTAN fitted on all windows (batch) and on warm-up windows only (static).
     guarded("spartan_batch", lambda: spartan("spartan_batch", X))
     guarded("spartan_static", lambda: spartan("spartan_static", X[:warmup]))
 

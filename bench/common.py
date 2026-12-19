@@ -33,10 +33,8 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-SEED = 0  # Global RNG seed for deterministic dataset shuffling and sampling
+SEED = 0
 
-
-# --- Benchmark Configurations ---
 
 # A priori (alphabet_size, lambda) pairs for dynamic bit allocation (DAA).
 # First four: smallest lambda in (1/(2R+1), 1/(2R-1)] with headroom R = 6 - log2(alpha)
@@ -50,10 +48,8 @@ UNIFORM_PAIR = (64, 0.4)
 # Primary word length: divisible by 2, 3, and 4 so every SAX variant outputs exactly 12 symbols at alpha=4.
 W_MAIN = 12
 
-# Additional word lengths evaluated on methods that produce exactly w symbols (see TAKES_PART).
 W_EXTRA = (4, 8)
 
-# Fixed a priori hyperparameters for Online SPARTAN (matching the C library defaults).
 OURS_UCR = dict(
     step=0.24,
     basis_average=0.1,
@@ -63,11 +59,8 @@ OURS_UCR = dict(
     window_znorm=True,
 )
 
-# Subspace-drift angle thresholds [degrees] evaluated in the main experiments (above Oja noise floor, <= 45 deg).
 THETAS = (25.0, 35.0, 45.0)
-# Single threshold [degrees] used for the offline-equivalent variant.
 THETA = 35.0
-# Extended threshold sweep [degrees] for the appendix sensitivity study.
 APPENDIX_THETAS = (20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0)
 
 
@@ -98,9 +91,6 @@ def configs(profile):
     return out
 
 
-# Eligibility rules ensuring equal symbol/bit budgets across baselines.
-# Several baseline implementations round word_length when it is not divisible by their
-# symbols-per-segment factor, or only define breakpoint/MINDIST tables for specific alphabets.
 TAKES_PART = {
     "esax": lambda w, a: (
         w % 3 == 0 and a <= 10
@@ -144,8 +134,6 @@ def ucr_warmup(n_train, cap=512):
     w = min(cap, n_train)
     return w, max(16, w)
 
-
-# --- Datasets & Upstream Loader ---
 
 
 def _load_file(path, name):
@@ -223,7 +211,6 @@ def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
         X_warm = X_tr.copy()
     else:
         cls, counts = np.unique(y_tr, return_counts=True)
-        # Guarantee at least one sample per class when warm-up capacity permits.
         take = np.full(len(cls), int(warmup >= len(cls)))
         left = warmup - take.sum()
         # Allocate remaining warm-up slots proportionally via the largest-remainder method.
@@ -236,11 +223,8 @@ def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
         )
         rng.shuffle(chosen)
         X_warm = X_tr[chosen]
-    # Warm-up series initialize the first basis without emitting words, then reappear in train.
     return np.vstack([X_warm, X_tr, X_te]), X_tr, y_tr
 
-
-# --- Reference Baseline Methods ---
 
 
 def their_config(repo, path, cfg):
@@ -288,7 +272,6 @@ def symbolic_l1(Wq, Wc, rows=100):
     return out
 
 
-# Mapping from our benchmark method names to reference (module_name, class_name) pairs.
 THEIR_CLASSIFIERS = {
     "sax": ("sax_classifier", "SAXDictionaryClassifier"),
     "sfa": ("sfa_classifier", "SFADictionaryClassifier"),
@@ -305,7 +288,7 @@ def _train_only(vfd_class):
 
     class TrainOnly(vfd_class):
         def _opt_feat_vec(self):
-            if hasattr(self, "_feats"):  # Cache once across batched predict() calls
+            if hasattr(self, "_feats"):
                 return self._feats
             train, test = self.train_data, self.test_data
             idx = np.random.default_rng(SEED).permutation(len(train))
@@ -319,7 +302,6 @@ def _train_only(vfd_class):
     return TrainOnly
 
 
-# Reference JSON preset for each (method, metric) pair, matching Sections 5.1, 5.2, and 5.7 of the SPARTAN paper.
 THEIR_CONFIGS = {
     ("sax", "symbolic_l1"): "sax_single_pattern.json",
     ("sax", "sax_mindist"): "ablation_dist/sax_mindist.json",
@@ -464,8 +446,6 @@ def their_anomaly_words(repo, method, cfg, X):
     )[:, 0, :].astype(np.int64)
 
 
-# --- Evaluation Metrics ---
-
 
 def knn1(D, y_ref, y_query):
     """Computes 1-NN classification accuracy from a distance matrix (ties resolve to the first training index)."""
@@ -476,8 +456,6 @@ def violations(LB, ED, tol=1e-9):
     """Verifies the lower-bounding property by counting pairs where LB exceeds true Euclidean distance beyond tolerance."""
     return int(np.sum(LB > ED * (1.0 + tol) + tol))
 
-
-# --- Results I/O ---
 
 COLUMNS = (
     "task",
@@ -541,8 +519,6 @@ def append_rows(path, rows):
         f.flush()
         os.fsync(f.fileno())
 
-
-# --- Parallel Runner & Provenance ---
 
 
 def shard_of(text):

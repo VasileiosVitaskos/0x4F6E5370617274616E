@@ -1,10 +1,3 @@
-/* Post-processing helpers: lower bounds between words a run has already
- * written, for the evaluation tasks (1-NN, clustering, TLB). Not part of
- * the representation: the stream never calls them, and their memory and
- * time are not in its complexity. Kept apart from spartan.c so that the
- * caches they use for speed stay out of the representation code. The
- * question they answer is the one a database query over stored words
- * would ask. */
 #include "spartan_query.h"
 
 #include <math.h>
@@ -26,23 +19,18 @@ double residual_from_box(const double* lo, const double* hi, int k,
   return sqrt(d > 0.0 ? d : 0.0);
 }
 
-/* One side of a distance matrix: its rows, and everything about them that
- * does not depend on the other side, computed once. */
 typedef struct {
   long n;
-  const int* w;           /* n words of k */
-  const int* ep;          /* n epochs */
-  double *lo, *hi;        /* n boxes of k, in the row's own epoch */
-  const double* r_stored; /* n residuals written with the words (box);
-                            NULL if not given */
-  double* r_word;         /* n residuals from the word alone */
-  double* zx; /* n windows as the words saw them, m each; NULL if none */
-  int* recut; /* n * n_epochs words of k: the window cut by an older
-                 epoch, filled on first use; NULL if no windows */
-  signed char* rdone; /* n * n_epochs: 1 once that recut is filled */
-  double *clo, *chi;  /* n * n_epochs boxes of k: the box carried into every
-                         older epoch, filled on first use */
-  signed char* cdone; /* n * n_epochs: 1 once clo/chi of that cell is filled */
+  const int* w;
+  const int* ep;
+  double *lo, *hi;
+  const double* r_stored;
+  double* r_word;
+  double* zx;
+  int* recut;
+  signed char* rdone;
+  double *clo, *chi;
+  signed char* cdone;
 } DistSide;
 
 static void side_free(DistSide* s) {
@@ -68,7 +56,6 @@ static int side_prepare(DistSide* s, long n, const int* w, const int* ep,
   s->w = w;
   s->ep = ep;
   s->r_stored = r;
-  // ep NULL: live windows, newer than every epoch, no word of their own
   for (long i = 0; ep && i < n; i++)
     if (ep[i] < 0 || ep[i] >= n_epochs) return -1;
   if (need_boxes) {
@@ -105,8 +92,6 @@ static int side_prepare(DistSide* s, long n, const int* w, const int* ep,
   return 0;
 }
 
-/* The window of row i cut by epoch e's basis and dictionary, computed the
- * first time a pair asks for it. y is k doubles of scratch. */
 static const int* side_recut(DistSide* s, long i, int e, int n_epochs, int k,
                              int m, const double* bases, const double* bkpts,
                              const int* alphabets, double* y) {
@@ -122,10 +107,6 @@ static const int* side_recut(DistSide* s, long i, int e, int n_epochs, int k,
   return w;
 }
 
-/* MINDIST between two words of one epoch, from its table of squared gaps:
- * t[(j * A + a) * A + b] is the squared gap between cells a and b of
- * position j (0 for equal or neighbouring cells), A the widest alphabet of
- * the run. A pair of words costs k additions and one sqrt. */
 static double table_mindist(const int* a, const int* b, int k, int A,
                             const double* t) {
   double sum = 0.0;
@@ -133,9 +114,6 @@ static double table_mindist(const int* a, const int* b, int k, int A,
   return sqrt(sum);
 }
 
-/* The distance between two words of one epoch: MINDIST from its table of
- * squared gaps (see table_mindist), or the symbolic L1, sum_j |a_j - b_j|
- * on the letters as integers [letters]. */
 static double word_dist(const int* a, const int* b, int k, int A,
                         const double* t, int l1) {
   if (!l1) return table_mindist(a, b, k, A, t);
@@ -144,8 +122,6 @@ static double word_dist(const int* a, const int* b, int k, int A,
   return (double)sum;
 }
 
-/* out[at] = the pair's distance; BOTH: MINDIST at out[at], L1 at out[plane +
- * at] */
 static void put_dist(double* out, size_t at, size_t plane, int metric,
                      const int* a, const int* b, int k, int A,
                      const double* t) {
@@ -172,25 +148,18 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
       !bases || !bkpts || !alphabets || !out || (nq && wq && !eq) ||
       (nc && (!wc || !ec)))
     return -1;
-  // L1 compares letters, and only search puts both words of a pair in one
-  // epoch's letters; box and join carry a box, which has no letters
   if (metric != SPARTAN_METRIC_MINDIST && form != SPARTAN_FORM_SEARCH)
     return -1;
-  size_t plane = (size_t)nq * nc; /* where the L1 plane starts, BOTH only */
-  // box and join bound the residual by sqrt(m), the length of a z-normed
-  // window; a raw window has no such bound
+  size_t plane = (size_t)nq * nc;
   if (form != SPARTAN_FORM_SEARCH && !window_znorm) return -2;
-  // Live queries have only their windows: search, and the windows given
   int live = !wq;
   if (nq && live && (form != SPARTAN_FORM_SEARCH || !xq)) return -1;
 
   int boxes = form != SPARTAN_FORM_SEARCH;
-  // Windows serve search only: box reads the stored r, join the word
   const double* xq_use = form == SPARTAN_FORM_SEARCH ? xq : NULL;
   const double* xc_use = form == SPARTAN_FORM_SEARCH ? xc : NULL;
   DistSide q = {0}, c = {0};
   size_t ee = (size_t)n_epochs * n_epochs;
-  // The widest alphabet of the run sets the stride of the gap tables
   int A = 1;
   for (size_t t = 0; t < (size_t)n_epochs * k; t++)
     if (alphabets[t] > A) A = alphabets[t];
@@ -199,7 +168,7 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
   double* maps = boxes ? malloc(ee * k * k * sizeof(double)) : NULL;
   double* sins = boxes ? malloc(ee * sizeof(double)) : NULL;
   double* axis_sins = boxes ? malloc(ee * k * sizeof(double)) : NULL;
-  signed char* mok = boxes ? calloc(ee, 1) : NULL; /* 1 usable, 0 refused */
+  signed char* mok = boxes ? calloc(ee, 1) : NULL;
   double* scratch = malloc((size_t)(2 * k * k + k) * sizeof(double));
   double* rot = malloc((size_t)k * k * sizeof(double));
   double* y = malloc((size_t)k * sizeof(double));
@@ -228,7 +197,6 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
           t[u * A + v] = t[v * A + u] = g * g;
         }
     }
-  // Every epoch map a pair can need, older <- newer
   for (int eo = 0; rc == 0 && boxes && eo < n_epochs; eo++)
     for (int en = eo + 1; en < n_epochs; en++) {
       size_t pe = (size_t)eo * n_epochs + en;
@@ -252,8 +220,6 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
   for (long i = 0; rc == 0 && i < nq; i++) {
     for (long j = 0; j < nc; j++) {
       if (live) {
-        // A live window is newer than every epoch: the pair lives in the
-        // candidate's epoch, where the window is cut again. No slack
         int e = c.ep[j];
         const int* wl =
             side_recut(&q, i, e, n_epochs, k, m, bases, bkpts, alphabets, y);
@@ -268,14 +234,12 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
                  &c.w[j * k], k, A, &gap2[ei * per_epoch]);
         continue;
       }
-      // The pair lives in the OLDER epoch; the later row is the one that is
-      // carried there, the earlier one is used as it was stored
       DistSide *L = ei > ej ? &q : &c, *E = ei > ej ? &c : &q;
       long l = ei > ej ? i : j, r = ei > ej ? j : i;
       int e_new = L->ep[l], e_old = E->ep[r];
       if (form == SPARTAN_FORM_SEARCH) {
         if (!L->recut) {
-          rc = -1; /* search needs the window of the later row */
+          rc = -1;
           break;
         }
         const int* wl =
@@ -292,15 +256,13 @@ int spartan_distance_matrix(int form, int metric, int d, int m_time, int k,
       double rr;
       if (form == SPARTAN_FORM_BOX) {
         if (!L->r_stored) {
-          rc = -1; /* box needs the stored r of the later row */
+          rc = -1;
           break;
         }
         rr = L->r_stored[l];
       } else {
         rr = L->r_word[l];
       }
-      // The carried box depends on the later row and the older epoch only,
-      // not on the earlier row: computed once, reused for every partner
       size_t cell = (size_t)l * n_epochs + e_old;
       if (!L->cdone[cell]) {
         box_through(&maps[pe * k * k], &L->lo[l * k], &L->hi[l * k], k,

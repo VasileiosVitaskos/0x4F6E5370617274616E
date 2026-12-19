@@ -15,10 +15,8 @@ import onlinespartan as osp  # noqa: E402
 
 TASK = "task1"
 
-# Cross-epoch lower-bound forms evaluated separately; "search" yields MINDIST and L1 together.
 BOX_FORMS = ("box", "join")
 
-# Reference baselines: (method_name, reference_metric, output_form, is_lower_bound).
 THEIRS = (
     ("sax", "sax_mindist", "mindist", True),
     ("sax", "symbolic_l1", "l1", False),
@@ -62,7 +60,6 @@ def evaluate(job):
     # All methods share the same shuffled training order for deterministic 1-NN tie-breaking.
     stream, X_tr, y_tr = common.ucr_stream(X_tr, y_tr, X_te, warmup)
     n_tr, n_te = len(X_tr), len(X_te)
-    # Encoded word indices: warm-up series initialize the basis without emitting words.
     train, test = np.arange(n_tr), np.arange(n_tr, n_tr + n_te)
     others = cfg["first_alpha"]
     repo = args.spartan_repo
@@ -99,7 +96,6 @@ def evaluate(job):
         add("ed", "-", "acc", common.knn1(ED, y_tr, y_te), t())
 
     frames = stream.reshape(-1)
-    # 0-based stream window index where the test split begins (including warm-up windows).
     first_test = warmup + n_tr
 
     def online(theta):
@@ -134,7 +130,6 @@ def evaluate(job):
         guarded("online_t%g" % theta, "-", lambda: online(theta))
 
     def offline():
-        # Single-epoch offline variant: warm up on all training series, then encode the second copy.
         t = common.timer()
         off = encoder(cfg, m, n_tr, max(16, n_tr), common.THETA).encode(
             np.vstack([X_tr, X_tr]).reshape(-1)
@@ -165,7 +160,6 @@ def evaluate(job):
         t = common.timer()
         score(method, "l1", common.symbolic_l1(W_te, W_tr), t_fit + t(), False)
 
-    # Compare against offline SPARTAN fitted on full train (batch) and on warm-up only (static).
     guarded("spartan_batch", "-", lambda: spartan("spartan_batch", X_tr))
     guarded("spartan_static", "-", lambda: spartan("spartan_static", stream[:warmup]))
 

@@ -36,7 +36,7 @@ PAIRS = (
     (METHODS[5], ON),
     (BOX, ON),
     (JOIN, ON),
-)  # y = ONSPARTAN search
+)
 DRIFT = (
     ("static", "static", "mindist", "SPARTAN-static"),
     ("batch", "batch_rebuilt", "mindist", "batch rebuilt"),
@@ -45,7 +45,7 @@ DRIFT = (
     ("on_join", "online_t35", "join", "ONSPARTAN join"),
 )
 N_EXAMPLES = 2
-STRIDE = 25  # [points] part drift, task4_indexing.STRIDE
+STRIDE = 25
 
 
 def retarget(tex):
@@ -171,7 +171,7 @@ def ucr(rows, out, counts):
         if not re.search(r"_t\d+$", r["metric"])
         and not r["config"].endswith("_s%d" % STRIDE)
     ]
-    by = defaultdict(dict)  # (config, metric) -> {(dataset, method, form): value}
+    by = defaultdict(dict)
     for r in ucr_rows:
         by[r["config"], r["metric"]][r["dataset"], r["method"], r["form"]] = float(
             r["value"]
@@ -217,7 +217,6 @@ def ucr(rows, out, counts):
             ),
         ]
         counts["bar"] += 1
-    # TLB against w, one panel per alphabet, every configuration that ran
     tags = sorted({c for c, m in by if m == "tlb"})
     panels = []
     for alpha in sorted({int(re.match(r"w\d+_a(\d+)_", t).group(1)) for t in tags}):
@@ -242,7 +241,7 @@ def ucr(rows, out, counts):
             continue
         name = "tlb_w_a%d" % alpha
         plots.append(r"\nextgroupplot[title={$\alpha=%d$}]" % alpha)
-        for s in METHODS:  # the legend once, in the first panel
+        for s in METHODS:
             plots.append(
                 r"  \addplot+[thick, unbounded coords=jump] table[col sep=comma, x=w, y=%s] {\taskfourout %s.csv};%s"
                 % (s[0], name, r" \addlegendentry{%s}" % s[3] if not panels else "")
@@ -265,7 +264,6 @@ def ucr(rows, out, counts):
             )
         )
         counts["curve"] += 1
-    # correctness: over every configuration and dataset, both must be 0
     total = defaultdict(lambda: [0, 0, 0])
     for r in ucr_rows:
         if r["metric"] in ("wrong_answers", "violations"):
@@ -427,7 +425,7 @@ def main():
     args = ap.parse_args()
     out = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "out", "task4"
-    )  # plots/out/task4/
+    )
     os.makedirs(out, exist_ok=True)
     rows = read(args.results)
     counts = defaultdict(int)

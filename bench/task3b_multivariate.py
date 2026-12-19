@@ -16,16 +16,12 @@ import onlinespartan as osp  # noqa: E402
 
 TASK = "task3b"
 
-# Shared anomaly-detection parameters inherited from Task 3a.
 WINDOW, W, ALPHA, LAM, K_NN = t3.WINDOW, t3.W, t3.ALPHA, t3.LAM, t3.K_NN
 
-# Primary subspace-drift threshold [degrees]; Task 3b isolates basis sharing rather than sweeping thresholds.
 THETA = 35.0
 
-# Maximum channel count evaluated for joint-basis multivariate encoding.
 MAX_D = 8
 
-# Alarm-budget multipliers (alarms = q * anomalous points) used to build paired 2x2 detection contingency tables.
 ALARMS = (0.5, 1.0, 2.0)
 
 
@@ -37,7 +33,7 @@ def screen(items):
             raw = f.read()
         d = raw[: raw.index(b"\n")].count(
             b","
-        )  # Header has d channel columns plus one trailing label column
+        )
         if d > MAX_D:
             wide += 1
         elif raw.count(b"\n") - 1 > t3.MAX_LEN:
@@ -125,13 +121,12 @@ def kth_shared(rep, Zf, k_nn):
 
 def kth_per_channel(reps, Zs, k_nn):
     """Computes k-th nearest cross-epoch L1 distances over concatenated per-channel words, evaluating each channel in its earlier epoch."""
-    # Partition time whenever any channel opens a new epoch so every channel holds a constant epoch within each segment.
     eps = np.stack([r.epoch_of for r in reps], axis=1)
     change = np.any(np.diff(eps, axis=0) != 0, axis=1)
     seg = np.concatenate([[0], np.cumsum(change)])
     first = np.flatnonzero(np.concatenate([[True], change]))
     words = [r.words.astype(np.int64) for r in reps]
-    cache = {}  # Cache re-quantized suffixes per (channel, epoch) to avoid redundant projections
+    cache = {}
 
     def letters(c, e, idx):
         """Returns cached channel-c words for indices idx re-quantized into epoch e."""
@@ -183,7 +178,7 @@ def prepared(X, stride):
     n_win = len(Xw)
     warmup = min(
         512, max(W + 4, n_win // 2)
-    )  # Guarantee at least half of all windows stream
+    )
     return dict(
         Xw=Xw,
         Z=znormed(Xw),
@@ -199,7 +194,7 @@ def shared(p):
     rep = encode(p["Xw"], p["warmup"], p["ring"])
     Zf = p["Z"].reshape(
         len(p["Xw"]), -1
-    )  # Channel-major layout matching the C library's window flattening
+    )
     check(rep, Zf)
     return kth_shared(rep, Zf, p["k_nn"]), [rep]
 

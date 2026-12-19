@@ -19,9 +19,9 @@ import plots_task1 as p1  # noqa: E402
 import synthetic  # noqa: E402
 
 ON = "online_t35"
-STRIDE = 25  # [points] task5_streaming.STRIDE
-THETA = 35  # [deg]
-W = 8  # components, task5_streaming.W; angle<W> is the largest principal angle
+STRIDE = 25
+THETA = 35
+W = 8
 HEAD = (
     r"\providecommand{\taskfiveout}{}%% paper: \newcommand{\taskfiveout}{plots/out/task5/} once, before the first \input"
     + "\n"
@@ -122,7 +122,7 @@ def tex_table(out, name, what, head, recs, units=None):
     body = "\n".join(" & ".join(str(c) for c in r.values()) + r" \\" for r in recs)
     head = " & ".join(head) + (
         " \\\\\n" + " & ".join(units) if units else ""
-    )  # optional second header row with the units
+    )
     return [
         p1._write(out, name + ".csv", recs),
         p1._tex(
@@ -273,7 +273,6 @@ def uni(rows, out, counts):
             )
         )
     if recs:
-        # the C state is the same on every stream (it depends on the build only), so it is in channels.tex, not here
         files += tex_table(
             out,
             "cost",
@@ -378,7 +377,7 @@ def main():
     args = ap.parse_args()
     out = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "out", "task5"
-    )  # plots/out/task5/
+    )
     os.makedirs(out, exist_ok=True)
     rows = read(args.results)
     counts = defaultdict(int)

@@ -33,11 +33,8 @@ LIBS = {
 # Platform-native C `int` dtype (avoids 64-bit NumPy integer mismatch across the FFI boundary).
 C_INT = np.dtype("i%d" % ctypes.sizeof(ctypes.c_int))
 
-# CLI-only configuration keys excluded from Python-side settings dictionaries.
 FILE_KEYS = ("input", "words", "out_dir", "pretty")
 
-
-# --- C Struct Mirrors (csrc/spartan_stream.h) ---
 
 
 class _Epoch(ctypes.Structure):
@@ -144,7 +141,6 @@ def _lib(rebase):
         ctypes.POINTER(ctypes.c_int),
     ]
     L.spartan_stream_run.restype = ctypes.c_long
-    # Signature matches spartan_query.h: 7 config ints, epoch tables, query inputs, candidate inputs, output buffer.
     L.spartan_distance_matrix.argtypes = (
         [ctypes.c_int] * 7
         + [_array(np.float64), _array(np.float64), _array(C_INT)]
@@ -317,8 +313,6 @@ class Stream:
         self.close()
 
 
-# --- Whole-Stream Representation & Distance Queries ---
-
 
 class Representation:
     """In-memory symbolic representation of an encoded stream, supporting cross-epoch lower bounds and CLI serialization."""
@@ -354,8 +348,6 @@ class Representation:
 
     def distance(self, q, c, form="search", frames=None, metric="mindist"):
         """Computes pairwise cross-epoch distances between stored rows q and c under 'search', 'box', or 'join'."""
-        # Cross-epoch pairs are evaluated in the older epoch: 'search' re-cuts the later window using frames,
-        # while 'box' and 'join' bound the residual geometrically (requiring window_znorm=true).
         forms = {"search": 0, "box": 1, "join": 2}
         if form not in forms:
             raise ValueError("form must be search, box or join, not %r" % form)
@@ -608,7 +600,6 @@ def encode(frames, settings="", rebase="pca"):
             raise ValueError("frames do not divide into %d channels" % x.shape[1])
         epochs, n, done = [], 0, ctypes.c_int(0)
         step = _Step()
-        # spartan_stream_run yields at every new epoch so its dictionary and basis can be snapshotted.
         while not done.value:
             got = s._L.spartan_stream_run(
                 s._s,

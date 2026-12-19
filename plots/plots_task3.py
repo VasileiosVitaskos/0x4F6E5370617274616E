@@ -31,15 +31,15 @@ METHODS_3A = (
 )
 PAIRS_3A = tuple(
     (x, ON) for x in METHODS_3A if x[0] in ("static", "spartan", "sax", "sfa", "ed")
-)  # y = ONSPARTAN
+)
 METHODS_3B = (
     ("per_channel", "per_channel", "search", "per channel"),
     ("shared", "shared", "search", "shared basis"),
 )
 SCORES = ("vus_pr", "vus_roc", "auc_pr", "auc_roc")
-LENGTH_BINS = (0, 400, 2000, np.inf)  # [windows] the bins the old task 3 split by
+LENGTH_BINS = (0, 400, 2000, np.inf)
 ALARMS = (0.5, 1.0, 2.0)
-PAD = 3  # [windows] shown on each side of an example event
+PAD = 3
 N_EXAMPLES = 3
 
 
@@ -182,7 +182,7 @@ def summary(rows, group, specs, series, out, name):
     keep = ~np.isnan(vals["vus_pr"]).any(axis=1)
     if (
         not keep.any()
-    ):  # no series has every method (e.g. the flat ones, where SPARTAN-static fails)
+    ):
         return []
     recs = []
     for j, s in enumerate(specs):
@@ -293,7 +293,7 @@ def votes(rows, out):
     """One vote per series and alarm count: the method that caught more of its events; exact sign test on the non-tied series."""
     recs = []
     for q in ALARMS:
-        cell = defaultdict(lambda: defaultdict(int))  # series -> b, c
+        cell = defaultdict(lambda: defaultdict(int))
         for r in rows:
             if (
                 r["group"].startswith("adm")
@@ -306,8 +306,8 @@ def votes(rows, out):
             continue
         sh = sum(
             v["b"] > v["c"] for v in cell.values()
-        )  # b: events caught only by the shared basis
-        pc = sum(v["c"] > v["b"] for v in cell.values())  # c: only per channel
+        )
+        pc = sum(v["c"] > v["b"] for v in cell.values())
         p = binomtest(sh, sh + pc, 0.5).pvalue if sh + pc else 1.0
         recs.append(
             dict(
@@ -441,7 +441,7 @@ def main():
     args = ap.parse_args()
     out = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "out", "task3"
-    )  # plots/out/task3/
+    )
     os.makedirs(out, exist_ok=True)
     rows = read(args.results)
     groups = sorted({r["group"] for r in rows}, key=lambda g: (g.startswith("adm"), g))

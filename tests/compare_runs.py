@@ -12,7 +12,6 @@ from collections import defaultdict
 
 import numpy as np
 
-# per task: the metric families shown as means (one line per method) and the ones summed (must stay 0)
 MEANS = {
     "task1": ["acc"],
     "task2": ["ari_pam", "ari_hc", "nmi_pam", "nmi_hc"],
@@ -45,7 +44,7 @@ def read(root):
                 m = ANGLE.match(r["metric"])
                 if (
                     m
-                ):  # the W principal angles of one checkpoint become its median and its largest
+                ):
                     angles[
                         (
                             r["task"],
@@ -95,7 +94,7 @@ def main():
             len(set(a) - set(b)),
         )
     )
-    moved = defaultdict(bool)  # method -> did any of its values change
+    moved = defaultdict(bool)
     for task in sorted({k[0] for k in both}):
         keys = [k for k in both if k[0] == task]
         for k in keys:

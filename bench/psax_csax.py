@@ -80,8 +80,6 @@ def mindist(Wq, Wc, cutlines, m):
     return np.sqrt(m / w) * np.sqrt(out)
 
 
-# --- pSAX ---
-
 
 def _ksdensity_epanechnikov(y, npoints):
     """Evaluates MATLAB's Epanechnikov kernel density estimate on a uniform grid using O(n) prefix sums."""
@@ -175,8 +173,6 @@ def psax_fit(train_windows, w, alphabet, seed=0):
     init = np.sort(_kmeanspp(T, alphabet, rng))
     return _lloydmax(f, x, alphabet, init)
 
-
-# --- cSAX ---
 
 
 def _gaussfun(x, d, bw):

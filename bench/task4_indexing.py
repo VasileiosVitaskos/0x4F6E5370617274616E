@@ -17,37 +17,28 @@ import onlinespartan as osp  # noqa: E402
 
 TASK = "task4"
 
-# Power-of-two alphabet sizes so every symbol occupies an integer number of bits.
 ALPHAS = (2, 4, 8, 16)
 
 # Word lengths 4..10 matching the reference TLB evaluation grid (eval_tlb.py).
 WORDS = tuple(range(4, 11))
 
-# Primary (word_length, alphabet_size) setting (16-bit words) used for quick runs and part drift.
 MAIN = (8, 4)
 
 # DAA parameter matching the reference TLB script (eval_tlb.py:136).
 LAM = 0.5
 
-# Primary subspace-drift angle threshold [degrees] for Online SPARTAN.
 THETA = 35.0
 
-# Lower-bound distance forms evaluated for Online SPARTAN.
 FORMS = ("search", "box", "join")
 
-# Sliding-window length and stride [points] for part drift.
 WINDOW, STRIDE = 100, 25
 
-# Minimum number of strided windows required for real TSB-UAD streams in part drift.
 MIN_WINDOWS = 5_000
 
-# Maximum number of longest series selected per TSB-UAD family to keep family representation balanced.
 PER_FAMILY = 5
 
-# Number of equal-interval checkpoints along each drifting stream where TLB and cumulative cost are measured.
 CHECKPOINTS = 20
 
-# Near-90-degree threshold [degrees] preventing epoch splits during the single-epoch offline run.
 OFFLINE_THETA = 89.9
 
 
@@ -89,12 +80,10 @@ def evaluate_ucr(job):
     if cfg["k"] > m:
         return [common.row(TASK, name, cfg, error="k > m")]
     warmup, ring = common.ucr_warmup(len(X_tr))
-    # Shared deterministic stream order (warm-up, train, test) matching Task 1.
     stream, X_tr, y_tr = common.ucr_stream(X_tr, y_tr, X_te, warmup)
     n_tr, n_te = len(X_tr), len(X_te)
     train, test = np.arange(n_tr), np.arange(n_tr, n_tr + n_te)
     repo = args.spartan_repo
-    # Each entry in methods: (method_name, form, test_x_test_block_fn, test_x_train_fn, fit_seconds).
     rows, methods = [], []
 
     def add(method, form, metric, value, seconds=0.0):
@@ -310,7 +299,6 @@ def evaluate_drift(job):
     add("online_t%g" % THETA, "-", "epochs", len(rep.epochs))
     for c, (lo, hi) in enumerate(zip(edges[:-1], edges[1:]), 1):
         tag = "_t%02d" % c
-        # Evaluate pairwise TLB over all windows arriving since the previous checkpoint.
         block = np.arange(lo, hi)
         ED = common.euclidean(repo, Z[block], Z[block])
         add("-", "-", "window" + tag, hi)
@@ -321,7 +309,6 @@ def evaluate_drift(job):
             "tlb" + tag,
             tlb_ratio(common.spartan_mindist(repo, static, W, W), ED).mean(),
         )
-        # Re-fit and re-encode the entire prefix up to hi to measure cumulative batch-rebuild cost.
         t = common.timer()
         clf = common.spartan_fit(repo, Z[:hi], cfg)
         common.spartan_words(clf, Z[:hi])
@@ -345,7 +332,6 @@ def evaluate_drift(job):
                 "violations" + tag,
                 common.violations(LB, ED),
             )
-        # Time Online SPARTAN from scratch up to the current checkpoint prefix.
         t = common.timer()
         ours(STRIDE * (hi - 1) + WINDOW)
         add("online_t%g" % THETA, "-", "cost" + tag, 0, t())

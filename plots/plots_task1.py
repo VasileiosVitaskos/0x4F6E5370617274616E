@@ -13,23 +13,22 @@ TASK = "task1"
 ALPHA_TEST = 0.05
 MAIN = dict(
     w=12, alpha=4, lam=0.5, theta=35
-)  # the main comparison: authors' classification pair at w 12
+)
 CURVE_PAIRS = (
     (4, 0.125),
     (8, 0.17),
     (16, 0.25),
     (32, 0.4),
     (64, 0.4),
-)  # acc vs bits: the a-priori pairs at w 12
+)
 LAMBDA_METHODS = (
     "online",
     "offline",
     "spartan_batch",
     "spartan_static",
-)  # results depend on lambda; the rest only on (w, alpha)
+)
 
 T = "online_t%d" % MAIN["theta"]
-# (key, method, form, label): key names files/columns, label is what the paper prints
 # ONSPARTAN = online; OFFSPARTAN = same DAA and dictionary, PCA once on all of train, basis never renewed
 CD_L1 = (
     ("onspartan", T, "l1", "ONSPARTAN"),
@@ -58,7 +57,7 @@ CD_MINDIST = (
     ("csax", "csax", "mindist", "cSAX"),
 )
 ONSPARTAN = ("onspartan", T, "search", "ONSPARTAN")
-PAIRS = (  # (x, y): y on the vertical axis, "win" means y better
+PAIRS = (
     (("spartan", "spartan_batch", "mindist", "SPARTAN"), ONSPARTAN),
     (("sax", "sax", "mindist", "SAX"), ONSPARTAN),
     (("sfa", "sfa", "mindist", "SFA"), ONSPARTAN),
@@ -73,8 +72,6 @@ CURVE = (
     ("psax", "psax", "mindist", "pSAX"),
 )
 
-
-# --- reading results.csv ---
 
 
 def parse_tag(tag):
@@ -106,7 +103,7 @@ def load(paths, task=TASK, metric="acc"):
                 key_lam = None if lambda_free(r["method"]) else lam
                 key_a = (
                     0 if r["method"] == "csax" else a
-                )  # cSAX picks its own alphabet: one value per w
+                )
                 acc[(r["dataset"], w, key_a, key_lam, r["method"], r["form"])] = float(
                     r["value"]
                 )
@@ -126,8 +123,6 @@ def complete(table):
     return table[~np.isnan(table).any(axis=1)]
 
 
-# --- critical difference diagram ---
-
 
 def nemenyi_cd(k, n):
     """Demšar's critical difference: q_alpha(k) * sqrt(k (k+1) / (6 n)), q from the studentized range / sqrt(2)."""
@@ -145,7 +140,7 @@ def cliques(ranks, cd):
             j += 1
         if j > i and not any(
             a <= i and j <= b for a, b in runs
-        ):  # drop runs inside an earlier one
+        ):
             runs.append((i, j))
     return [(r[i], r[j]) for i, j in runs]
 
@@ -162,7 +157,6 @@ def cd_layout(specs, table, name, out, tex=None):
     cd = nemenyi_cd(k, n)
     p = friedmanchisquare(*data.T).pvalue
     bars = cliques(ranks, cd)
-    # clique bars stacked in rows under the axis, a new row only where bars would overlap
     rows_end, bar_rows = [], []
     for lo, hi in bars:
         row = next((i for i, end in enumerate(rows_end) if lo > end + 0.1), None)
@@ -172,17 +166,17 @@ def cd_layout(specs, table, name, out, tex=None):
         else:
             rows_end[row] = hi
         bar_rows.append(row)
-    bar_gap = 0.28  # between clique rows  [y units; 1 unit = 0.5 cm]
+    bar_gap = 0.28
     first = (
         0.3 + bar_gap * max(1, len(rows_end)) + 0.3
-    )  # first label row, below the last clique row
-    step = 0.8  # between label rows: one line of \small text plus air
+    )
+    step = 0.8
     order = np.argsort(ranks)
-    right = order[: (k + 1) // 2]  # better half to the right (axis reversed, as theirs)
+    right = order[: (k + 1) // 2]
     left = order[(k + 1) // 2 :][
         ::-1
-    ]  # worse half to the left, worst on top, so leaders never cross
-    edge_r, edge_l = 0.6, k + 0.4  # where the leaders end  [rank units]
+    ]
+    edge_r, edge_l = 0.6, k + 0.4
     labels, leaders = [], []
     for side, idx, edge in (("right", right, edge_r), ("left", left, edge_l)):
         for row, i in enumerate(idx):
@@ -263,8 +257,6 @@ CD_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{pl
 """
 
 
-# --- pairwise scatter ---
-
 
 def pairwise(xs, ys, x_spec, y_spec, out, tex=None):
     """Writes pair_<x>_vs_<y>.csv and .tex; returns (files, summary row)."""
@@ -329,8 +321,6 @@ PAIR_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{
 """
 
 
-# --- accuracy against bits ---
-
 
 def curve(acc, datasets, out):
     """Writes acc_vs_bits.csv (bits, one column per method) and .tex, over the datasets complete at every point."""
@@ -376,8 +366,6 @@ CURVE_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}
 """
 
 
-# --- output ---
-
 
 def _write(out, name, rows):
     path = os.path.join(out, name)
@@ -407,7 +395,7 @@ def main():
     args = ap.parse_args()
     out = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "out", TASK
-    )  # plots/out/task1/
+    )
     os.makedirs(out, exist_ok=True)
     acc, datasets, configs = load(args.results)
     src = args.results[0] if len(args.results) == 1 else "%d files" % len(args.results)

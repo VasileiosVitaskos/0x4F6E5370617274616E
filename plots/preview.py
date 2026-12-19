@@ -11,7 +11,7 @@ import glob
 import os
 import re
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")  # plots/out/
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 TASKS = ("one", "two", "three", "four", "five")
 NAMES = dict(
     onspartan="ONSPARTAN",
@@ -35,7 +35,7 @@ STREAM = dict(
     abrupt="abrupt",
     recurring="recurring",
 )
-RULES = (  # (task, file name pattern, title); groups of the pattern fill the title through the tables above
+RULES = (
     (
         1,
         r"cd_(l1|mindist)",

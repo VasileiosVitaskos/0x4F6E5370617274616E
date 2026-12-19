@@ -1,16 +1,3 @@
-/* Online SPARTAN - the driver.
- *
- * Reads settings from a file, pulls windows from the data file it names, and
- * writes one row of symbols per window.
- *
- *   ./spartan run.cfg         everything comes from the settings file
- *
- * The algorithm itself lives in spartan_stream.c: this file only moves data
- * between the disk and the stream. Windows in from the data file, and out
- * the words, one dictionary and one basis per epoch, the epoch index, the
- * settings in force and the run summary.
- */
-
 #define _POSIX_C_SOURCE 200809L
 
 #include <float.h>
@@ -25,17 +12,12 @@
 #include "spartan_stream.h"
 #include "stream.h"
 
-// Monotonic wall clock: immune to system time changes, and it measures elapsed
-// time rather than CPU time, which is what we want when part of the work waits
-// on a disk
 static double now_seconds(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
 }
 
-// Open a destination file, or hand back stdout for "-"; the flag tells the
-// caller whether it owns the handle and must close it
 static FILE* open_sink(const char* path, int* owned) {
   *owned = 0;
   if (strcmp(path, "-") == 0) return stdout;
@@ -44,8 +26,6 @@ static FILE* open_sink(const char* path, int* owned) {
   return f;
 }
 
-// Persist the frozen dictionary as data; an analysis script needs exactly this
-// to recompute distances without re-running the C
 static int write_dictionary(const char* path, const Config* cfg,
                             const double* ev, const int* bits,
                             const int* alphabet, const double* bkpt) {
@@ -63,10 +43,9 @@ static int write_dictionary(const char* path, const Config* cfg,
     fprintf(f, "%d,%d,%d,%.17g", j, alphabet[j], bits[j], ev[j]);
     for (int b = 0; b < MAX_ALPHABET; b++) {
       double v =
-          bkpt[j * MAX_ALPHABET + b];  // Index flat breakpoint table using
-                                       // fixed MAX_ALPHABET row stride
+          bkpt[j * MAX_ALPHABET + b];
       if (b >= alphabet[j])
-        fprintf(f, ",");  // slot unused at this position
+        fprintf(f, ",");
       else if (v == DBL_MAX)
         fprintf(f, ",inf");  // the wall the symbol search always stops at
       else
@@ -90,10 +69,6 @@ static int epoch_path(char* buf, size_t cap, const char* dir, const char* what,
   return 0;
 }
 
-/* Writes one basis to a CSV file: one row per direction, m numbers each.
- * v holds k rows of m, row j at v[j*m] (spartan_stream_basis fills it).
- * Returns 0 on success, -1 if the file could not be opened.
- */
 static int write_basis(const char* path, const double* v, int k, int m) {
   FILE* f = fopen(path, "w");
   if (!f) {
@@ -101,14 +76,12 @@ static int write_basis(const char* path, const double* v, int k, int m) {
     return -1;
   }
 
-  // Header line: dir,v0,v1,...,v(m-1)
   fprintf(f, "dir");
   for (int i = 0; i < m; i++) {
     fprintf(f, ",v%d", i);
   }
   fprintf(f, "\n");
 
-  // One row per direction: j,v[j*m+0],v[j*m+1],...
   for (int j = 0; j < k; j++) {
     fprintf(f, "%d", j);
     for (int i = 0; i < m; i++) {
@@ -121,17 +94,6 @@ static int write_basis(const char* path, const double* v, int k, int m) {
   return 0;
 }
 
-/* Writes what one epoch leaves behind: dict_n.csv, basis_n.csv and its line
- * in epochs.csv. Does nothing when no out_dir was given.
- *
- * ep       what spartan_stream_push reported (number, first window, type,
- *          theta and staleness [radians], score)
- * ev, bits, alphabet, bkpt, basis
- *          that epoch's dictionary and basis, as spartan_stream_dictionary
- *          and spartan_stream_basis copied them
- *
- * Returns 0, or -1 if a file could not be written.
- */
 static int record_epoch(const RunOptions* run, FILE* epochs_f,
                         const Config* cfg, const SpartanEpoch* ep,
                         const double* ev, const int* bits, const int* alphabet,
@@ -153,37 +115,31 @@ int main(int argc, char* argv[]) {
   Config cfg;
   RunOptions run;
 
-  // Everything comes from the settings file, and it must name the data
   if (argc != 2) {
     fprintf(stderr, "Usage: %s settings-file\n", argv[0]);
     return EXIT_FAILURE;
   }
   if (config_load(argv[1], &cfg, &run) != 0) return EXIT_FAILURE;
   if (strcmp(run.input, "builtin") == 0) {
-    // "builtin" is what config_defaults leaves when the file has no input
     fprintf(stderr, "Error: '%s' has no 'input = <data file>' line\n", argv[1]);
     return EXIT_FAILURE;
   }
-  // Every run describes itself. Written to stderr, which is already the
-  // diagnostics channel, and in a shape that can be fed straight back in as a
-  // settings file
   config_dump(stderr, &cfg, &run);
 
-  // Default exit code and safe initialization of pointers and state
   int rc = EXIT_FAILURE;
   SpartanStream* sp = NULL;
-  double* win = NULL;   /* the window stream_next hands out, m */
-  int* word = NULL;     /* the word of that window, k */
-  double* ev = NULL;    /* an epoch's dictionary, read back to write it */
-  int* bits = NULL;     /*   k */
-  int* alphabet = NULL; /*   k */
-  double* bkpt = NULL;  /*   k * MAX_ALPHABET */
-  double* basis = NULL; /* an epoch's basis, k * m */
+  double* win = NULL;
+  int* word = NULL;
+  double* ev = NULL;
+  int* bits = NULL;
+  int* alphabet = NULL;
+  double* bkpt = NULL;
+  double* basis = NULL;
   FILE* out = NULL;
   FILE* epochs_f = NULL;
   int out_owned = 0;
   WindowStream stream = {0};
-  long n_win = 0; /* windows read so far */
+  long n_win = 0;
   double t_io = 0.0;
   double t_algo = 0.0;
 
@@ -199,18 +155,15 @@ int main(int argc, char* argv[]) {
     goto cleanup;
   }
 
-  // The algorithm, with its diagnostics on stderr as before
   sp = spartan_stream_create(&cfg, stderr);
   if (!sp) goto cleanup;
 
-  // The input stream
   if (stream_init_file(&stream, run.input, cfg.d, cfg.m_time, cfg.stride) !=
       0) {
     fprintf(stderr, "Error: Failed to open input '%s'\n", run.input);
     goto cleanup;
   }
 
-  // Open the symbol sink and write the CSV header
   out = open_sink(run.words_out, &out_owned);
   if (!out) {
     fprintf(stderr, "Error: Cannot write words to '%s'\n", run.words_out);
@@ -220,8 +173,6 @@ int main(int argc, char* argv[]) {
   fprintf(out, "window");
   for (int j = 0; j < cfg.k; j++) fprintf(out, ",sym%d", j);
   fprintf(out, ",r\n");
-  // The epoch index, one line per epoch. Opened with "w" so every run starts
-  // a clean file
   if (run.out_dir[0]) {
     char idx_path[512];
     int len =
@@ -239,10 +190,6 @@ int main(int argc, char* argv[]) {
     fprintf(epochs_f,
             "epoch,first_window,theta_cut_rad,staleness_rad,score,type\n");
 
-    // The settings this run actually used, every default resolved. The
-    // tools read the run's settings from here and nowhere else, so no
-    // default exists outside the C. The two compile-time constants they
-    // need go in as comments, which keeps the file valid as a settings file
     len = snprintf(idx_path, sizeof(idx_path), "%s/settings.cfg", run.out_dir);
     FILE* sf = (len < 0 || (size_t)len >= sizeof(idx_path))
                    ? NULL
@@ -256,8 +203,6 @@ int main(int argc, char* argv[]) {
     fprintf(sf, "# const SPARTAN_EPS = %.17g\n", SPARTAN_EPS);
     fclose(sf);
   }
-  // Main stream processing loop; reading and computing are timed separately
-  // so a slow text parser can never be mistaken for a slow algorithm
   for (;;) {
     double t0 = now_seconds();
     int got = stream_next(&stream, win);
@@ -303,7 +248,6 @@ int main(int argc, char* argv[]) {
     t_algo += now_seconds() - t0;
   }
 
-  // Check if the stream was aborted due to data corruption or read failure
   if (stream.err) {
     fprintf(stderr,
             "Error: Stream aborted due to invalid formatting or I/O failure\n");
@@ -313,7 +257,6 @@ int main(int argc, char* argv[]) {
   SpartanStats st;
   spartan_stream_stats(sp, &st);
 
-  // A run that produced nothing must say so rather than look like a success
   if (st.n_seen == 0) {
     fprintf(stderr,
             "Warning: No windows produced, input is shorter than one window of "
@@ -325,7 +268,6 @@ int main(int argc, char* argv[]) {
             st.n_seen, cfg.warmup);
   }
 
-  // Run summary: volume, guarantee slack, and where the time actually went
   fprintf(stderr, "windows  = %ld seen, %ld symbolised\n", st.n_seen,
           st.n_words);
   fprintf(stderr,

@@ -1,12 +1,3 @@
-/* Reading the settings file. Knows nothing about the algorithm beyond the
- * names of its knobs.
- *
- * Format: one "key = value" per line. Anything after '#' is a comment.
- * Blank lines are ignored. An unknown key is an ERROR, not a shrug: a typo
- * in a settings file must never be silently ignored, or you will spend an
- * afternoon wondering why a knob did nothing.
- */
-
 // fmemopen (config_load_text) is POSIX, not C11
 #define _POSIX_C_SOURCE 200809L
 
@@ -18,15 +9,9 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
-/* A value that means "the user did not say". Resolved after parsing, because
- * some defaults depend on other settings and the file may list them in any
- * order. */
 
 #define UNSET LONG_MIN
 
-/* ---------------- small parsing helpers ---------------- */
-
-/* Moves the start forward and writes a '\0' over the trailing blanks. */
 static char *trim(char *s) {
   while (*s && isspace((unsigned char)*s))
     s++;
@@ -38,14 +23,11 @@ static char *trim(char *s) {
   return s;
 }
 
-/* strtol with the three checks people forget: nothing read, junk after the
- * number, out of range. atoi has none of them and returns 0 on garbage. */
 static int parse_long(const char *text, long *out) {
   errno = 0;
   char *end;
   long v = strtol(text, &end,
-                  10); // Capture first unparsed character address in end to
-                       // detect empty strings or trailing non-numeric junk
+                  10);
   if (end == text)
     return -1;
   while (*end && isspace((unsigned char)*end))
@@ -78,8 +60,6 @@ static void copy_path(char *dst, const char *src) {
   snprintf(dst, CFG_PATH_MAX, "%s", src);
 }
 
-/* ---------------- defaults ---------------- */
-
 void config_defaults(Config *cfg, RunOptions *run) {
   *cfg = config_default_mv(8, 1, 256);
   copy_path(run->input, "builtin");
@@ -87,8 +67,6 @@ void config_defaults(Config *cfg, RunOptions *run) {
   copy_path(run->out_dir, "");
   run->pretty = 0;
 }
-
-/* ---------------- validation ---------------- */
 
 static int fail(const char *msg, const char *key, long got) {
   fprintf(stderr, "config: %s (%s = %ld)\n", msg, key, got);
@@ -181,13 +159,6 @@ static int validate(const Config *c) {
   return 0;
 }
 
-/* ---------------- the reader ---------------- */
-
-/* Reads "key = value" lines from f until its end, then resolves the defaults
- * that depend on other settings and validates. The one reader behind both
- * config_load (a file on disk) and config_load_text (a string), so a
- * settings file and a settings string can never be read differently.
- * Does not close f. */
 static int load_lines(FILE *f, Config *cfg, RunOptions *run) {
   config_defaults(cfg, run);
   long stride = UNSET, total_bits = UNSET, warmup = UNSET;
@@ -214,8 +185,7 @@ static int load_lines(FILE *f, Config *cfg, RunOptions *run) {
       rc = -1;
       break;
     }
-    *eq = '\0'; // Split line buffer in-place at '=' so body points to the key
-                // and eq + 1 points to the value
+    *eq = '\0';
     char *key = trim(body);
     char *val = trim(eq + 1);
 
@@ -312,10 +282,8 @@ static int load_lines(FILE *f, Config *cfg, RunOptions *run) {
       else if (strcmp(val, "box") == 0)
         cfg->cross_epoch = CROSS_EPOCH_BOX;
       else
-        goto bad_value; // only the two names, so a typo cannot pick one
+        goto bad_value;
     } else if (strcmp(key, "window_znorm") == 0) {
-      // Only these four spellings: a typo must fail loudly, not
-      // silently pick one
       if (strcmp(val, "true") == 0 || strcmp(val, "1") == 0)
         cfg->window_znorm = 1;
       else if (strcmp(val, "false") == 0 || strcmp(val, "0") == 0)
@@ -339,7 +307,6 @@ static int load_lines(FILE *f, Config *cfg, RunOptions *run) {
   if (rc != 0)
     return rc;
 
-  // m is derived, never given directly.
   cfg->m = cfg->d * cfg->m_time;
 
   cfg->lr =
@@ -349,12 +316,7 @@ static int load_lines(FILE *f, Config *cfg, RunOptions *run) {
   cfg->theta_threshold = cfg->theta_threshold_deg * SPARTAN_DEG_TO_RAD;
   cfg->stride = (stride == UNSET) ? cfg->m_time : (int)stride;
   cfg->total_bits = (total_bits == UNSET) ? 2 * cfg->k : (int)total_bits;
-  // The warm-up fills the first dictionary's cut points, the same job a
-  // ring does at a re-cut, so by default it is one ring long
   cfg->warmup = (warmup == UNSET) ? cfg->ring_w : (int)warmup;
-  // The angle is read on a basis just straightened, so by default it is
-  // read at every straightening. Resolved here, after parsing, so a file
-  // that sets only gs_period gets an angle_period that is legal against it
   cfg->angle_period =
       (angle_period == UNSET) ? cfg->gs_period : (int)angle_period;
 
@@ -387,8 +349,6 @@ int config_load_text(const char *text, Config *cfg, RunOptions *run) {
   fclose(f);
   return rc;
 }
-
-/* ---------------- echo ---------------- */
 
 void config_dump(FILE *f, const Config *cfg, const RunOptions *run) {
   fprintf(f, "# settings in force for this run\n");

@@ -13,19 +13,18 @@ import plots_task1 as p1  # noqa: E402
 TASK = "task2"
 MAIN = dict(
     w=12, alpha=4, lam=0.2, theta=35
-)  # the authors' clustering pair (5.4) at w 12
+)
 ALGOS = (("pam", "k-medoids"), ("hc", "complete linkage"))
 SCORES = (("ri", "RI"), ("ari", "ARI"), ("nmi", "NMI"))
-RANKED = "ari"  # CDs and pairwise rank by ARI: chance level is 0, so datasets with many clusters do not inflate it
+RANKED = "ari"
 
 T = "online_t%d" % MAIN["theta"]
 ONSPARTAN = ("onspartan", T, "search", "ONSPARTAN")
 CD_L1 = tuple(
     s for s in p1.CD_L1 if s[0] != "saxvfd"
-)  # SAX-VFD needs a train/test pair: not in task 2
+)
 CD_MINDIST = p1.CD_MINDIST
 PAIRS = p1.PAIRS
-# batch methods see every series: bars; ONSPARTAN and the rest: points, to see whether they reach the bars
 BARS = (
     ("spartan", "spartan_batch", "mindist", "SPARTAN"),
     ("sfa", "sfa", "mindist", "SFA"),
@@ -111,10 +110,9 @@ def bars(values, datasets, algo, label, out):
     bar_lines = "\n".join(
         (plot % ("", s[0], name)) + r" \addlegendentry{%s}" % s[3] for s in BARS
     )
-    # the marks live in the second axis (no ybar shift); their legend entries are borrowed into the first
     shift = (
         lambda i: (i - (len(POINTS) - 1) / 2.0) * 5
-    )  # [pt] spread so equal values stay visible
+    )
     style = lambda i: "only marks, mark=%s, mark size=2.2pt, black, xshift=%.1fpt" % (
         MARKS[i],
         shift(i),
@@ -156,7 +154,7 @@ def main():
     args = ap.parse_args()
     out = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "out", TASK
-    )  # plots/out/task2/
+    )
     os.makedirs(out, exist_ok=True)
     values, datasets, configs = {}, set(), set()
     for algo, _ in ALGOS:
@@ -170,7 +168,7 @@ def main():
         _,
     ) in (
         SCORES
-    ):  # k-means on raw data: one value per dataset, shown beside both algorithms
+    ):
         v, d, c = p1.load(args.results, TASK, sc + "_kmeans")
         for algo, _ in ALGOS:
             values[sc + "_" + algo].update(v)
@@ -207,7 +205,7 @@ def main():
             )
             y_named = (y_spec[0] + "_" + algo,) + y_spec[
                 1:
-            ]  # key names the files only: pair_<x>_vs_<y>_<algo>
+            ]
             made, row = p1.pairwise(
                 xs, ys, x_spec, y_named, out, PAIR_TEX.replace("LO", "%g" % lo)
             )

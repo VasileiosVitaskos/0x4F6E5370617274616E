@@ -18,28 +18,20 @@ import onlinespartan as osp  # noqa: E402
 
 TASK = "task5"
 
-# Primary encoding configuration inherited from Task 4 (word length, alphabet size, DAA lambda, angle threshold [deg]).
 W, ALPHA, LAM, THETA = 8, 4, 0.5, 35.0
 
-# Sliding-window length [points], stride [points], and initial warm-up / ring-buffer size [windows].
 WINDOW, STRIDE, WARMUP = 100, 25, 512
 
-# Number of evenly spaced checkpoints along each univariate stream for memory and subspace-tracking evaluation.
 CHECKPOINTS = 20
 
-# Cap on evenly sampled epoch rebuilds timed per stream (extrapolated linearly when a stream opens more epochs).
 MAX_TIMED = 50
 
-# Near-90-degree threshold [degrees] preventing epoch splits during single-basis batch-rebuild timings.
 OFFLINE_THETA = 89.9
 
-# Channel counts evaluated in the multivariate scaling study (part multi).
 CHANNELS = (1, 2, 4, 8)
 
-# Stream length [points] per channel in the multivariate scaling runs.
 CHANNEL_POINTS = 120_000
 
-# Complete list of multivariate benchmark runs: correlation-shift test/control plus channel-count sweep.
 MULTI = ["correlation/change", "correlation/none"] + [
     "channels/d%d" % d for d in CHANNELS
 ]
@@ -75,7 +67,6 @@ def state_bytes(x, rebase):
     with osp.Stream(osp.settings_text(settings(d)), rebase=rebase) as s:
         warm = s.bytes()
         for i in range(WARMUP + 1):
-            # Channel-major layout matching the C library's internal window unfolding.
             s.push(frames[i * STRIDE : i * STRIDE + WINDOW].T.reshape(-1))
         return warm, s.bytes()
 
@@ -83,7 +74,6 @@ def state_bytes(x, rebase):
 def epoch_bytes(rep):
     """Computes the external metadata footprint [bytes] added by each epoch (dictionary plus basis for Type 0 and Type 2 epochs)."""
     k, m = rep.epochs[0]["basis"].shape
-    # Dictionary stores eigenvalues, bit allocations, alphabet sizes, and breakpoint cuts.
     dictionary = (
         k * 8
         + 2 * k * np.dtype(osp.C_INT).itemsize
@@ -129,8 +119,6 @@ def evaluate_uni(job):
         add("online_t%g_%s" % (THETA, rebase), "-", "state_bytes_warmup", warm)
         add("online_t%g_%s" % (THETA, rebase), "-", "state_bytes", steady)
 
-    # Time batch PCA refits at the exact moments Online SPARTAN opens new epochs, using either
-    # all data seen so far (batch_all) or only the recent ring buffer (batch_ring).
     # This times fitting alone (a conservative lower bound, excluding full-index re-encoding).
     t_all = t_ring = 0.0
     moments = rep.epochs[1:]
@@ -168,7 +156,6 @@ def evaluate_uni(job):
     add("batch_ring", "-", "rebuild_seconds", t_ring, t_ring)
     add("-", "-", "rebuilds", len(rep.epochs) - 1)
 
-    # Evaluate cumulative memory and principal angles to exact recent PCA at CHECKPOINTS intervals.
     Z = znormed_windows(x)
     S = {
         r["method"].rsplit("_", 1)[1]: float(r["value"])
@@ -188,11 +175,9 @@ def evaluate_uni(job):
                 "bytes" + tag,
                 S[rebase] + per_epoch[: e_now + 1].sum(),
             )
-        # Raw float64 points retained by a batch method to enable full rebuilds.
         add("batch", "-", "bytes" + tag, ((t - 1) * STRIDE + WINDOW) * 8)
         exact = exact_basis(Z[max(0, t - WARMUP) : t])
         for method, e in (("online_t%g" % THETA, e_now), ("static", 0)):
-            # Record all W principal angles [degrees] sorted from smallest to largest.
             theta = np.sort(
                 np.degrees(subspace_angles(rep.epochs[e]["basis"].T, exact.T))
             )

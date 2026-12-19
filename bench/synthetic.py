@@ -9,24 +9,18 @@ abrupt, recurring, and cross-channel correlation-shift regimes.
 
 import numpy as np
 
-# Supported univariate drift regimes.
 KINDS = ("stationary", "slow_drift", "abrupt", "recurring")
 
-# Default stream length [points] (yields 24,000 windows at stride 25).
 N = 600_000
 
-# Additive white Gaussian noise std relative to unit-scale sinusoidal amplitudes.
 NOISE = 0.1
 
-# Periods [points] of the J = 4 sinusoids per regime; each set spans a distinct
-# 8-dimensional subspace (sine + cosine per frequency) over a 100-point window.
 PERIODS = dict(
     A=(64.0, 40.0, 27.0, 18.0),
     B=(55.0, 22.0, 15.0, 11.0),
     C=(80.0, 33.0, 12.0, 9.0),
 )
 
-# Equal-length regime schedules for piecewise-stationary streams (slow_drift interpolates A -> B).
 SEGMENTS = dict(stationary="A", abrupt="ABC", recurring="ABAB")
 
 
@@ -54,7 +48,6 @@ def make(kind, n=N, seed=0):
     # Integrate instantaneous frequency so regime transitions remain phase-continuous.
     phase = 2 * np.pi * np.cumsum(f, axis=0) + rng.uniform(0, 2 * np.pi, J)
     t = np.arange(n)[:, None]
-    # Slowly modulate amplitudes (periods 3,000-9,000 points) so windows span the full subspace variance.
     amp = 1.0 + 0.6 * np.sin(
         2 * np.pi * t / rng.uniform(3000, 9000, J) + rng.uniform(0, 2 * np.pi, J)
     )
@@ -64,8 +57,6 @@ def make(kind, n=N, seed=0):
 
 def make_correlation(d=2, n=N // 2, change=True, seed=0):
     """Generates a multivariate stream where paired channels share a stationary source and flip sign at the midpoint."""
-    # Each channel's marginal distribution stays stationary; only the cross-channel correlation reverses.
-    # With d = 2 the joint subspace remains 8-dimensional, so no epoch opens when change=False.
     if d < 2 or d % 2:
         raise ValueError("d must be even: channels come in pairs")
     rng = np.random.default_rng(seed)
@@ -76,7 +67,7 @@ def make_correlation(d=2, n=N // 2, change=True, seed=0):
         if change and p == 0:
             sign[
                 n // 2 :
-            ] = -1.0  # Flip from positive to negative cross-channel correlation
+            ] = -1.0
         X[:, 2 * p] = src + NOISE * rng.standard_normal(n)
         X[:, 2 * p + 1] = sign * src + NOISE * rng.standard_normal(n)
     return X, [n // 2] if change else []

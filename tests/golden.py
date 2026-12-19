@@ -61,9 +61,6 @@ RELEASE_BINS = {
     "A": os.path.join(ROOT, "build", "spartan_A"),
 }
 
-# Settings of the generated cases. Test settings, not algorithm defaults: they
-# are chosen so that each case opens epochs, which is what a case must do to
-# protect the epoch code at all (see the t1/t2 column)
 RAW_CFG = dict(
     window=100,
     stride=10,
@@ -75,8 +72,6 @@ RAW_CFG = dict(
 )
 MV3_CFG = dict(window=64, components=8, total_bits=16, ring_window=256, warmup=256)
 
-# name, build, input, channels, extra settings. "gen:<what>" is an input this
-# script generates; anything else is a path relative to the repo root
 CASES = [
     ("tsb_clean", "B", "tests/tsb/data/tsb_clean.frames", 1, {}),
     ("tsb_noisy", "B", "tests/tsb/data/tsb_noisy.frames", 1, {}),
@@ -97,10 +92,6 @@ CASES = [
     ("mv3_channels", "B", "gen:mv3", 3, MV3_CFG),
 ]
 
-
-# --------------------------------------------------------------------------
-# generated inputs
-# --------------------------------------------------------------------------
 
 
 def gen_raw_levels():
@@ -151,10 +142,6 @@ def sha256(path):
             h.update(block)
     return h.hexdigest()
 
-
-# --------------------------------------------------------------------------
-# one case
-# --------------------------------------------------------------------------
 
 
 def case_id(name, build):
@@ -252,10 +239,6 @@ def compare(gold_dir, run_dir):
                 return first_difference(a, b)
     return None
 
-
-# --------------------------------------------------------------------------
-# the two commands
-# --------------------------------------------------------------------------
 
 
 def selected(names):

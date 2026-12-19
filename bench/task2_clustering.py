@@ -23,14 +23,10 @@ from task1_classification import BOX_FORMS, encoder  # noqa: E402
 
 TASK = "task2"
 
-# Number of random initializations (seeds 0..9) averaged for k-medoids and k-means, matching the SPARTAN protocol.
 REPEATS = 10
 
-# Clustering quality metrics: Rand Index, Adjusted Rand Index, and Normalized Mutual Information.
 SCORES = ("ri", "ari", "nmi")
 
-# Reference baselines: (method_name, reference_metric, output_form).
-# SAX-VFD is excluded because its feature selection requires a separate train/test split.
 THEIRS = (
     ("sax", "sax_mindist", "mindist"),
     ("sax", "symbolic_l1", "l1"),
@@ -109,7 +105,6 @@ def evaluate(job):
     X_tr, y_tr, X_te, y_te = data
     X, y = np.vstack([X_tr, X_te]), np.concatenate([y_tr, y_te])
     perm = np.random.default_rng(common.SEED).permutation(len(X))
-    # All methods see the same deterministic stream order; labels are used solely for final evaluation.
     X, y = X[perm], y[perm]
     n, m = X.shape
     if cfg["k"] > m:
@@ -117,7 +112,6 @@ def evaluate(job):
     n_clusters = len(np.unique(y))
 
     warmup, ring = common.ucr_warmup(n)
-    # Warm-up series initialize the first basis without emitting words, then reappear in the encoded stream.
     stream = np.vstack([X[:warmup], X])
     frames = stream.reshape(-1)
     others = cfg["first_alpha"]
@@ -177,7 +171,6 @@ def evaluate(job):
 
     add("-", "-", "n", n)
     add("-", "-", "clusters", n_clusters)
-    # Raw-data k-means reference baseline, evaluated once per dataset.
     if cfg["first_w"] and cfg["k"] == common.W_MAIN:
 
         def kmeans():
@@ -213,7 +206,6 @@ def evaluate(job):
         add(method, "-", "epochs_t1", sum(e["type"] == 1 for e in new))
         add(method, "-", "epochs_t2", sum(e["type"] == 2 for e in new))
         add(method, "-", "worst_noise_deg", np.degrees(rep.stats["worst_noise"]))
-        # Evaluate MINDIST and L1 sequentially so only one n x n distance matrix is resident in RAM.
         for form, metric in (("search", "mindist"), ("l1", "l1")):
             cluster(
                 method,
@@ -279,7 +271,6 @@ def evaluate(job):
             method, "l1", lambda i0, i1: common.symbolic_l1(W[i0:i1], W[:i1]), t_fit
         )
 
-    # Compare against offline SPARTAN fitted on the full dataset (batch) and on warm-up only (static).
     guarded("spartan_batch", "-", lambda: spartan("spartan_batch", X))
     guarded("spartan_static", "-", lambda: spartan("spartan_static", X[:warmup]))
 
@@ -346,7 +337,6 @@ def main():
         for d in common.ucr_names(args.ucr_dir, args.datasets)
         if args.n_min <= ucr_size(args.ucr_dir, d) <= hi
     ]
-    # Quick profile uses the SPARTAN paper's clustering setting (w=12, alpha=4, lambda=0.2; Section 5.4).
     cfgs = (
         common.configs("full")
         if args.profile == "full"
