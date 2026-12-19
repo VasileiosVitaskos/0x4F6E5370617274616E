@@ -163,7 +163,6 @@ def tex_table(out, name, what, head, recs):
 
 
 def ucr(rows, out, counts):
-    """Parts A and B: CD and pairwise of TLB, TLB against w per alphabet, pruning, and the correctness table."""
     files = []
     ucr_rows = [
         r
@@ -297,7 +296,6 @@ def ucr(rows, out, counts):
 
 
 def drift_series(rows):
-    """{series: {(key, checkpoint): value}} with window, TLB per method and cost per method."""
     out = defaultdict(dict)
     for r in rows:
         m = re.match(r"(window|tlb|cost)_t(\d+)$", r["metric"])
@@ -363,7 +361,6 @@ def time_figure(out, name, series, s):
 
 
 def drift(rows, out, counts):
-    """Part C: one figure per synthetic stream, the real streams summed up, and the two with the largest static drop."""
     files = []
     data = drift_series(rows)
     synth = sorted(k for k in data if k.startswith("synthetic/"))

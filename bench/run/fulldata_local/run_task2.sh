@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Task 2: all 128 UCR datasets, main configuration only
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO UCR_DIR
 W=${WORKERS:-12}

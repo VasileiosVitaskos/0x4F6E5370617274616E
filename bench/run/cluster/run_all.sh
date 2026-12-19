@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Tasks 1 to 4 side by side, each with a quarter of the processes, then task 5 alone (it measures time). Each task writes its own
-# folder and log, so nothing is shared, the terminal shows one line per task when it ends. TOTAL sets the processes (default 120).
 source "$(dirname "$0")/../common.sh"
 TOTAL=${TOTAL:-120}
 EACH=$(( TOTAL / 4 > 0 ? TOTAL / 4 : 1 ))

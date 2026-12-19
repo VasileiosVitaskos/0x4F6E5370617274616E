@@ -1,9 +1,3 @@
-"""Shared utilities for the benchmark suite.
-
-Results are stored in long-format CSV (`results.csv`), where each new metric
-or experimental condition adds rows rather than columns.
-"""
-
 import os
 
 # Restrict BLAS/OpenMP/Numba to one thread per worker before importing numpy.
@@ -36,16 +30,10 @@ sys.path.insert(0, ROOT)
 SEED = 0
 
 
-# A priori (alphabet_size, lambda) pairs for dynamic bit allocation (DAA).
-# First four: smallest lambda in (1/(2R+1), 1/(2R-1)] with headroom R = 6 - log2(alpha)
-# under the 6-bit symbol cap. Last two: settings from the SPARTAN paper (Sections 5.2, 5.4).
 PAIRS = ((4, 0.125), (8, 0.17), (16, 0.25), (32, 0.4), (4, 0.5), (4, 0.2))
 
-# (alphabet_size=64, lambda=0.4): at alpha=64 every symbol uses the full 6-bit cap,
-# so DAA is uniform and lambda has no effect (0.4 is a placeholder).
 UNIFORM_PAIR = (64, 0.4)
 
-# Primary word length: divisible by 2, 3, and 4 so every SAX variant outputs exactly 12 symbols at alpha=4.
 W_MAIN = 12
 
 W_EXTRA = (4, 8)
@@ -65,7 +53,6 @@ APPENDIX_THETAS = (20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0)
 
 
 def config(w, alpha, lam, first_alpha, first_w):
-    """Packs one experimental setting and flags when lambda-independent baselines should run."""
     return dict(
         tag="w%d_a%d_l%g" % (w, alpha, lam),
         k=w,
@@ -78,7 +65,6 @@ def config(w, alpha, lam, first_alpha, first_w):
 
 
 def configs(profile):
-    """Builds the evaluation grid: 1 setting for a quick check, or all 19 settings for the full study."""
     if profile == "quick":
         return [config(W_MAIN, 4, 0.5, True, True)]
     grid = [(W_MAIN, a, lam) for a, lam in PAIRS + (UNIFORM_PAIR,)]
@@ -94,35 +80,32 @@ def configs(profile):
 TAKES_PART = {
     "esax": lambda w, a: (
         w % 3 == 0 and a <= 10
-    ),  # 3 symbols/segment; alphabet table covers 2..10 (esax.py:71)
+    ),
     "1d-sax": lambda w, a: (
         w % 2 == 0 and a == 4
-    ),  # 2 symbols/segment; slope alphabet fixed at 4 (oned_sax.py:44)
+    ),
     "tfsax": lambda w, a: (
         w % 2 == 0 and a <= 6
-    ),  # 2 symbols/segment; alphabet tables cover 2..6 (tfsax.py:75)
+    ),
     "sax-dr": lambda w, a: (
         w % 2 == 0 and a == 4
-    ),  # 2 symbols/segment; MINDIST table defined for alpha=4 (sax_dr.py:76)
+    ),
     "sax-vfd": lambda w, a: (
         w % 4 == 0 and a == 4
-    ),  # 4 features/interval; MINDIST table defined for alpha=4 (sax_vfd.py:86)
-    "sfa": lambda w, a: w % 2 == 0,  # odd word lengths are rounded up (sfa_fast.py:254)
+    ),
+    "sfa": lambda w, a: w % 2 == 0,
 }
 
 
 def takes_part(method, cfg):
-    """Checks whether a baseline produces exactly cfg["k"] valid symbols at cfg["alpha"] for fair comparison."""
     rule = TAKES_PART.get(method)
     return rule is None or rule(cfg["k"], cfg["alpha"])
 
 
-# Threshold below which a window's spread is treated as constant (matches ZNORM_FLAT in spartan.h).
 ZNORM_FLAT = 1e-8
 
 
 def znorm(W):
-    """Z-normalizes each row identically to the C implementation (znorm_row), setting near-flat windows to zero."""
     mu = W.mean(axis=-1, keepdims=True)
     Z = W - mu
     sd = np.sqrt((Z * Z).mean(axis=-1, keepdims=True))
@@ -130,14 +113,12 @@ def znorm(W):
 
 
 def ucr_warmup(n_train, cap=512):
-    """Computes the initial warm-up size and ring-buffer capacity for a UCR streaming run."""
     w = min(cap, n_train)
     return w, max(16, w)
 
 
 
 def _load_file(path, name):
-    """Loads a single Python file from the reference SPARTAN repository without importing its parent package."""
     if not os.path.exists(path):
         sys.exit("cannot find %s: pass --spartan-repo" % path)
     spec = importlib.util.spec_from_file_location(name, path)
@@ -150,7 +131,6 @@ _THEIRS = {}
 
 
 def theirs(repo):
-    """Lazily loads and caches the reference SPARTAN dataset/distance utilities once per worker process."""
     repo = os.path.expanduser(repo)
     if repo in _THEIRS:
         return _THEIRS[repo]
@@ -175,7 +155,6 @@ def theirs(repo):
 
 
 def ucr_names(ucr_dir, only=None):
-    """Lists available UCR dataset directories in deterministic alphabetical order."""
     names = sorted(
         d for d in os.listdir(ucr_dir) if os.path.isdir(os.path.join(ucr_dir, d))
     )
@@ -183,7 +162,6 @@ def ucr_names(ucr_dir, only=None):
 
 
 def load_ucr(ucr_dir, name, repo):
-    """Loads and per-series z-normalizes a UCR dataset following the reference evaluation protocol."""
     if not os.path.exists(os.path.join(ucr_dir, name, name + "_TRAIN.ts")):
         return None
     X_tr, y_tr, X_te, y_te = theirs(repo).dataset.create_numpy_dataset(
@@ -196,14 +174,13 @@ def load_ucr(ucr_dir, name, repo):
 
     def z(X):
         s = X.std(axis=1, keepdims=True)
-        s[s == 0] = 1  # Keep constant series finite, matching the reference protocol
+        s[s == 0] = 1
         return (X - X.mean(axis=1, keepdims=True)) / s
 
     return z(X_tr), np.asarray(y_tr), z(X_te), np.asarray(y_te)
 
 
 def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
-    """Constructs a deterministic UCR stream with class-stratified warm-up followed by shuffled train and test."""
     rng = np.random.default_rng(seed)
     perm = rng.permutation(len(X_tr))
     X_tr, y_tr = X_tr[perm], y_tr[perm]
@@ -213,7 +190,6 @@ def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
         cls, counts = np.unique(y_tr, return_counts=True)
         take = np.full(len(cls), int(warmup >= len(cls)))
         left = warmup - take.sum()
-        # Allocate remaining warm-up slots proportionally via the largest-remainder method.
         quota = left * (counts - take) / (counts - take).sum()
         extra = np.floor(quota).astype(int)
         extra[np.argsort(-(quota - extra), kind="stable")[: left - extra.sum()]] += 1
@@ -228,7 +204,6 @@ def ucr_stream(X_tr, y_tr, X_te, warmup, seed=SEED):
 
 
 def their_config(repo, path, cfg):
-    """Loads a reference JSON preset and overrides only alphabet size and word length for matched comparison."""
     with open(os.path.join(repo, "benchmark", "configs", path)) as f:
         kw = json.load(f)
     kw.update(alphabet_size=cfg["alpha"], word_length=cfg["k"])
@@ -236,13 +211,11 @@ def their_config(repo, path, cfg):
 
 
 def spartan_fit(repo, X, cfg):
-    """Fits the offline reference SPARTANClassifier using exact full SVD for deterministic PCA."""
     theirs(repo)
     cls = importlib.import_module(
         "TSB_Symbolic.onennclassifier.spartan_classifier"
     ).SPARTANClassifier
     kw = their_config(repo, "spartan_single_pattern.json", cfg)
-    # Enforce exact SVD for reproducibility; DAA derives bit_budget = int(log2(alpha) * w) internally.
     kw.update(lamda=cfg["lam"], pca_solver="full")
     clf = cls(**kw)
     clf.fit(X)
@@ -250,12 +223,10 @@ def spartan_fit(repo, X, cfg):
 
 
 def spartan_words(clf, X):
-    """Encodes time series into offline SPARTAN words using the training set's global mean and std."""
     return clf.spartan.transform((X - clf._mean) / clf._std).astype(int)
 
 
 def spartan_mindist(repo, clf, Wq, Wc):
-    """Computes the reference SPARTAN PCA lower-bound distance matrix in memory-bounded query blocks."""
     mdb = [np.asarray(b, dtype=float) for b in clf.spartan.mindist_breakpoints]
     f = theirs(repo).dist.spartan_pca_mindist
     rows = _rows_for(len(Wc), Wq.shape[1])
@@ -263,7 +234,6 @@ def spartan_mindist(repo, clf, Wq, Wc):
 
 
 def symbolic_l1(Wq, Wc, rows=100):
-    """Computes pairwise L1 distance over symbol indices within a single dictionary in query blocks."""
     out = np.empty((len(Wq), len(Wc)))
     for i in range(0, len(Wq), rows):
         out[i : i + rows] = np.abs(Wq[i : i + rows, None, :] - Wc[None, :, :]).sum(
@@ -284,7 +254,6 @@ THEIR_CLASSIFIERS = {
 
 
 def _train_only(vfd_class):
-    """Wraps SAX-VFD so feature selection runs deterministically on two halves of the training set only."""
 
     class TrainOnly(vfd_class):
         def _opt_feat_vec(self):
@@ -315,24 +284,20 @@ THEIR_CONFIGS = {
 
 
 def _rows_for(n_ref, w, budget=2**28):
-    """Determines query batch size so intermediate (rows, n_ref, w) float64 tensors stay within budget."""
     return max(1, budget // (8 * max(1, n_ref) * max(1, w)))
 
 
 def blocks(n, rows):
-    """Partitions n queries into near-equal chunks of at most rows, avoiding single-row trailing batches."""
     parts = max(1, -(-n // rows))
     edges = np.arange(parts + 1) * n // parts
     return list(zip(edges[:-1], edges[1:]))
 
 
 def their_distances(repo, method, cfg, metric, X_tr, y_tr, X_te):
-    """Fits a reference baseline on training data and immediately evaluates test-to-train distances."""
     return their_model(repo, method, cfg, metric, X_tr, y_tr)(X_te)
 
 
 def their_model(repo, method, cfg, metric, X_tr, y_tr):
-    """Fits a reference baseline once under matched single-threaded, train-only evaluation settings."""
     if (method, metric) == ("sfa", "sfa_mindist"):
         return sfa_model(repo, cfg, X_tr)
     theirs(repo)
@@ -344,7 +309,7 @@ def their_model(repo, method, cfg, metric, X_tr, y_tr):
         cls = _train_only(cls)
     kw = their_config(repo, THEIR_CONFIGS[method, metric], cfg)
     if method == "sfa":
-        kw["n_jobs"] = 1  # Keep Numba single-threaded to match NUMBA_NUM_THREADS=1
+        kw["n_jobs"] = 1
     clf = cls(**kw)
     clf.fit(X_tr, y_tr)
     if method == "sax":
@@ -364,7 +329,6 @@ def their_model(repo, method, cfg, metric, X_tr, y_tr):
 
 
 def sfa_fit(repo, cfg, X_fit):
-    """Fits reference SFAWhole on training series and preserves 2D output shapes across arbitrary batch sizes."""
     theirs(repo)
     SFAWhole = importlib.import_module("TSB_Symbolic.symbolic.sfa.sfa_whole").SFAWhole
     sfa = SFAWhole(word_length=cfg["k"], alphabet_size=cfg["alpha"])
@@ -377,13 +341,11 @@ def sfa_fit(repo, cfg, X_fit):
 
 
 def sfa_model(repo, cfg, X_tr):
-    """Builds the SFA MINDIST lower-bound evaluator following the reference TLB evaluation script (eval_tlb.py)."""
     words, W_tr, bp = sfa_fit(repo, cfg, X_tr)
     return lambda Xq: sfa_distance(words(Xq), W_tr, bp)
 
 
 def sfa_distance(Wq, Wc, bp, rows=100):
-    """Vectorized SFA MINDIST lower bound computing sqrt(2 * sum(gap^2)) over non-adjacent symbol bins."""
     pos = np.arange(Wq.shape[1])
     out = []
     for s in range(0, len(Wq), rows):
@@ -397,14 +359,12 @@ def sfa_distance(Wq, Wc, bp, rows=100):
 
 
 def euclidean(repo, Xq, Xc):
-    """Computes exact Euclidean distances via the reference vectorized helper in memory-bounded query blocks."""
     f = theirs(repo).dist.euclidean_vectorized
     rows = _rows_for(len(Xc), Xq.shape[1])
     return np.vstack([f(Xq[i : i + rows], Xc) for i in range(0, len(Xq), rows)])
 
 
 def their_knn(repo, X, metric, k):
-    """Computes k-th nearest neighbor anomaly scores using the reference KNN detector (method='largest')."""
     theirs(repo)
     KNN = importlib.import_module("benchmark.anomaly_detection.knn").KNN
     return np.asarray(
@@ -416,7 +376,6 @@ def their_knn(repo, X, metric, k):
 
 
 def their_anomaly_metrics(repo, score, label, window):
-    """Evaluates anomaly scores using the reference VUS-ROC/VUS-PR (buffer 2*window) and sklearn AUCs."""
     from sklearn.metrics import average_precision_score, roc_auc_score
 
     theirs(repo)
@@ -431,7 +390,6 @@ def their_anomaly_metrics(repo, score, label, window):
 
 
 def their_anomaly_words(repo, method, cfg, X):
-    """Encodes sliding windows into SAX or SFA words using the reference anomaly preset (sax_anomaly.json)."""
     theirs(repo)
     module, name = THEIR_CLASSIFIERS[method]
     cls = getattr(
@@ -448,12 +406,10 @@ def their_anomaly_words(repo, method, cfg, X):
 
 
 def knn1(D, y_ref, y_query):
-    """Computes 1-NN classification accuracy from a distance matrix (ties resolve to the first training index)."""
     return float(np.mean(y_ref[np.argmin(D, axis=1)] == y_query))
 
 
 def violations(LB, ED, tol=1e-9):
-    """Verifies the lower-bounding property by counting pairs where LB exceeds true Euclidean distance beyond tolerance."""
     return int(np.sum(LB > ED * (1.0 + tol) + tol))
 
 
@@ -473,7 +429,6 @@ COLUMNS = (
 def row(
     task, dataset, cfg, method="", form="", metric="", value="", seconds=0.0, error=""
 ):
-    """Formats a single measurement or error record into the long-format results.csv schema."""
     tag = cfg["tag"] if isinstance(cfg, dict) else cfg
     return dict(
         task=task,
@@ -489,7 +444,6 @@ def row(
 
 
 def results_path(out_dir, shard):
-    """Selects the output CSV path so parallel cluster shards write to independent files without contention."""
     i, n = shard
     return os.path.join(
         out_dir, "results.csv" if n == 1 else "results_%d_of_%d.csv" % (i, n)
@@ -497,7 +451,6 @@ def results_path(out_dir, shard):
 
 
 def done_keys(path):
-    """Reads completed (task, dataset, config) triples from an existing CSV to support resumable runs."""
     if not os.path.exists(path):
         return set()
     with open(path) as f:
@@ -505,7 +458,6 @@ def done_keys(path):
 
 
 def append_rows(path, rows):
-    """Appends all rows of a finished job in one flushed and fsynced write so crashes never leave partial jobs."""
     import io
 
     new = not os.path.exists(path)
@@ -522,7 +474,6 @@ def append_rows(path, rows):
 
 
 def shard_of(text):
-    """Parses and validates a CLI shard specifier 'i/N' for distributing datasets across cluster jobs."""
     i, n = (int(v) for v in text.split("/"))
     if not 1 <= i <= n:
         raise ValueError("shard must be i/N with 1 <= i <= N, not %s" % text)
@@ -530,7 +481,6 @@ def shard_of(text):
 
 
 def from_env(name):
-    """Builds argparse kwargs that fall back to an environment variable or require the CLI flag when unset."""
     value = os.environ.get(name)
     return dict(
         default=os.path.expanduser(value) if value else None,
@@ -540,7 +490,6 @@ def from_env(name):
 
 
 def add_common_args(ap):
-    """Registers the shared CLI flags (--spartan-repo, --out, --profile, --datasets, --workers, --shard)."""
     ap.add_argument("--spartan-repo", **from_env("SPARTAN_REPO"))
     ap.add_argument("--out", required=True, help="folder for results.csv")
     ap.add_argument("--profile", choices=("quick", "full"), default="quick")
@@ -555,12 +504,10 @@ def add_common_args(ap):
 
 
 def _quiet():
-    """Redirects worker stdout to /dev/null so verbose baseline logs do not disrupt the single-line progress bar."""
     sys.stdout = open(os.devnull, "w")
 
 
 def run(task, jobs, worker, path, workers):
-    """Executes benchmark jobs in parallel, recording results or caught exceptions to CSV as each finishes."""
     errors, n = 0, len(jobs)
     with concurrent.futures.ProcessPoolExecutor(
         max_workers=workers, initializer=_quiet
@@ -585,7 +532,6 @@ def run(task, jobs, worker, path, workers):
 
 
 def _git(path):
-    """Captures the exact git commit of a repository, appending a SHA-256 digest of any uncommitted tracked edits."""
     try:
         head = subprocess.run(
             ["git", "-C", path, "rev-parse", "HEAD"],
@@ -604,7 +550,6 @@ def _git(path):
 
 
 def _sha(path):
-    """Computes a short SHA-256 content fingerprint of a file to track exact compiled C library binaries."""
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()[:16]
 
@@ -624,7 +569,6 @@ PACKAGES = (
 
 
 def provenance(args):
-    """Snapshots the full software environment (git states, C library hashes, package versions) for reproducibility."""
     from importlib.metadata import PackageNotFoundError, version
 
     import onlinespartan as osp
@@ -646,7 +590,6 @@ def provenance(args):
 
 
 def guard_out(args):
-    """Locks an output folder to a single code and binary version by writing and verifying provenance.json."""
     path = os.path.join(args.out, "provenance.json")
     now = provenance(args)
     if os.path.exists(path):
@@ -663,7 +606,6 @@ def guard_out(args):
 
 
 def _trim_partial(path):
-    """Truncates any incomplete trailing line left by an interrupted run so resuming keeps the CSV valid."""
     if not os.path.exists(path):
         return
     with open(path, "rb+") as f:
@@ -673,7 +615,6 @@ def _trim_partial(path):
 
 
 def run_task(task, names, cfgs, worker, args):
-    """Orchestrates a benchmark task: locks the output CSV, verifies provenance, skips completed jobs, and runs the shard."""
     os.makedirs(args.out, exist_ok=True)
     path = results_path(args.out, args.shard)
     lock = open(
@@ -697,6 +638,5 @@ def run_task(task, names, cfgs, worker, args):
 
 
 def timer():
-    """Starts a high-resolution monotonic stopwatch for timing individual benchmark stages."""
     t0 = time.perf_counter()
     return lambda: time.perf_counter() - t0

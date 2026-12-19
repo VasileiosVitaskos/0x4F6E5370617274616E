@@ -4,7 +4,7 @@ need SPARTAN_REPO UCR_DIR TSB_DIR
 W=${WORKERS:-$(nproc)}
 PROFILE=${PROFILE:-quick}
 SETS="Coffee GunPoint ECG200 CBF ItalyPowerDemand Wafer TwoPatterns"
-[[ $PROFILE == full ]] && SETS="Coffee GunPoint ECG200 ItalyPowerDemand Wafer"  # every configuration: smaller sets, Wafer keeps the online part
+[[ $PROFILE == full ]] && SETS="Coffee GunPoint ECG200 ItalyPowerDemand Wafer"
 step "task 4  part ucr  ($W workers)"
 $PY bench/task4_indexing.py --part ucr --out res/local/t4_ucr --profile "$PROFILE" --workers "$W" --datasets $SETS
 step "task 4  part drift, synthetic"

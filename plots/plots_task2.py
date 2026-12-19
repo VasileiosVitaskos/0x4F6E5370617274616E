@@ -45,7 +45,6 @@ MARKS = ("*", "square*", "triangle*", "diamond*", "pentagon*", "o", "x")
 
 
 def retarget(tex):
-    """Task 1's template with task 2's folder macro."""
     return tex.replace(r"\taskoneout", r"\tasktwoout").replace(
         "plots/out/task1/", "plots/out/task2/"
     )
@@ -86,7 +85,6 @@ BARS_TEX = r"""\providecommand{\tasktwoout}{}%% paper: \newcommand{\tasktwoout}{
 
 
 def bars(values, datasets, algo, label, out):
-    """Writes bars_<algo>.csv (score, one column per method) and .tex over datasets complete for every method."""
     specs = BARS + POINTS
     w, a, lam = MAIN["w"], MAIN["alpha"], MAIN["lam"]
     cols = {

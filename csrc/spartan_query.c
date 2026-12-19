@@ -84,8 +84,6 @@ static int side_prepare(DistSide* s, long n, const int* w, const int* ep,
   for (long i = 0; i < n; i++) {
     double* z = &s->zx[i * m];
     memcpy(z, &x[i * m], (size_t)m * sizeof(double));
-    // The window exactly as the stream saw it: the same znorm_row, channel
-    // by channel, so a window cut by its own epoch gives back its own word
     if (window_znorm)
       for (int c = 0; c < d; c++) znorm_row(&z[c * m_time], m_time);
   }

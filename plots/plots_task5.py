@@ -84,7 +84,6 @@ def read(paths):
 
 
 def by_series(rows):
-    """{series: {(method, metric): row}}."""
     out = defaultdict(dict)
     for r in rows:
         out[r["dataset"]][r["method"], r["metric"]] = r
@@ -110,7 +109,6 @@ def series_points(s, method, metric):
 
 
 def angles(s, method):
-    """[(window, median, largest)] of the W principal angles at every checkpoint [deg]."""
     per = [series_points(s, method, "angle%d_deg" % i) for i in range(1, W + 1)]
     return [
         (pts[0][0], np.median([a for _, a in pts]), max(a for _, a in pts))
@@ -145,7 +143,6 @@ def changes_of(kind):
 
 
 def grid(out, name, what, axis, data, lines):
-    """One 2x2 groupplot over the synthetic streams; lines: (column, style, legend)."""
     files, panels = [], []
     for i, kind in enumerate(synthetic.KINDS):
         if kind not in data:

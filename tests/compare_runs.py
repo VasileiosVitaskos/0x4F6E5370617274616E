@@ -26,12 +26,10 @@ ANGLE = re.compile(r"^angle(\d+)_deg_t(\d+)$")
 
 
 def family(metric):
-    """tlb_t07 -> tlb: one family over all checkpoints."""
     return re.sub(r"_t\d+$", "", metric)
 
 
 def read(root):
-    """{(task, dataset, config, method, form, metric): value} of every results*.csv under root, and the error rows per task."""
     vals, errors, angles = {}, defaultdict(int), defaultdict(list)
     for path in glob.glob(os.path.join(root, "**", "results*.csv"), recursive=True):
         with open(path) as f:

@@ -53,9 +53,6 @@ BINS = {
     "B": os.path.join(ROOT, "build", "spartan_toy_dbg"),
     "A": os.path.join(ROOT, "build", "spartan_A_dbg"),
 }
-# The optimised builds, for check --release: the debug and the -O2 builds
-# must write the same numbers, or the library (-O2) and the golden (debug)
-# could never agree
 RELEASE_BINS = {
     "B": os.path.join(ROOT, "build", "spartan_toy"),
     "A": os.path.join(ROOT, "build", "spartan_A"),
@@ -95,10 +92,6 @@ CASES = [
 
 
 def gen_raw_levels():
-    """One channel, raw scale: a random walk on a sine, a level shift at a
-    third and an amplitude jump at two thirds (the shape check_affine.py
-    uses). Exercises the window_znorm = false path: Oja's causal RMS scale
-    and its cap (main.c, the block under 'Raw windows only')."""
     n = 30000
     rng = np.random.default_rng(0)
     x = np.cumsum(rng.normal(size=n)) * 0.1 + np.sin(np.arange(n) / 7.0)
@@ -108,11 +101,6 @@ def gen_raw_levels():
 
 
 def gen_mv3():
-    """Three channels. For the first half channel 1 follows channel 0, for
-    the second half it moves against it, and channel 2 is independent
-    throughout: each channel alone looks the same before and after, only the
-    relation changes. Exercises the per-channel z-norm and the Mode-1
-    unfolding (stream.c, stream_next)."""
     n = 40000
     rng = np.random.default_rng(1)
     t = np.arange(n)
@@ -127,9 +115,6 @@ GENERATORS = {"raw_levels": gen_raw_levels, "mv3": gen_mv3}
 
 
 def write_frames(path, frames):
-    """One frame per line. Six decimals: the C parses exactly this text, so
-    the run is reproducible whatever digits are kept, and the file stays
-    small enough to commit."""
     with open(path, "w") as f:
         for row in frames:
             f.write(" ".join("%.6f" % v for v in row) + "\n")
@@ -149,8 +134,6 @@ def case_id(name, build):
 
 
 def input_path(spec, create):
-    """Absolute path of a case's input. A generated input is written only by
-    record (create=True) and only if it is not there yet."""
     if not spec.startswith("gen:"):
         return os.path.join(ROOT, spec)
     what = spec[len("gen:") :]
@@ -162,10 +145,6 @@ def input_path(spec, create):
 
 
 def run_case(name, build, inp, channels, extra):
-    """Runs the C on one case in its scratch folder. Returns (folder, the
-    C's log) or raises with the C's own last lines. The C runs from the repo
-    root with paths relative to it, so the settings and the log it writes
-    are the same on every machine."""
     run_dir = os.path.join(RUN, case_id(name, build))
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir)
@@ -184,7 +163,6 @@ def run_case(name, build, inp, channels, extra):
     if p.returncode != 0:
         tail = "\n".join(p.stderr.strip().splitlines()[-5:])
         raise RuntimeError("C exit %d:\n%s" % (p.returncode, tail))
-    # The whole log minus the one line that is a clock, not a result
     log = [l for l in p.stderr.splitlines(keepends=True) if not l.startswith("time ")]
     with open(os.path.join(run_dir, "stderr.txt"), "w") as f:
         f.writelines(log)
@@ -193,8 +171,6 @@ def run_case(name, build, inp, channels, extra):
 
 
 def counts(log):
-    """windows seen, type 1 and type 2 epochs, from the C's summary lines
-    (main.c, the 'windows  =' and 'epochs   =' lines)."""
     w = re.search(r"^windows\s*=\s*(\d+) seen", log, re.M)
     e = re.search(r"^epochs\s*=.*?(\d+) type 1.*?(\d+) type 2", log, re.M)
     return (
@@ -205,8 +181,6 @@ def counts(log):
 
 
 def first_difference(a_path, b_path):
-    """Where two text files first differ, as one readable line: the line
-    number, and for a CSV the column name and the two values."""
     with open(a_path) as fa, open(b_path) as fb:
         la, lb = fa.read().splitlines(), fb.read().splitlines()
     head = la[0].split(",") if la else []
@@ -225,7 +199,6 @@ def first_difference(a_path, b_path):
 
 
 def compare(gold_dir, run_dir):
-    """None if every file is identical, else the first difference."""
     keep = lambda d: sorted(f for f in os.listdir(d) if f != "case.json")
     g, r = keep(gold_dir), keep(run_dir)
     if g != r:

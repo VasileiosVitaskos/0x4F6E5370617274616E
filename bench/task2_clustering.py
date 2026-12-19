@@ -40,7 +40,6 @@ THEIRS = (
 
 
 def scores(y, labels):
-    """Computes Rand Index, Adjusted Rand Index, and Normalized Mutual Information against ground-truth labels."""
     return np.array(
         [
             rand_score(y, labels),
@@ -51,13 +50,11 @@ def scores(y, labels):
 
 
 def cut(Z, k):
-    """Extracts k flat cluster labels by following the first n-k merges of linkage matrix Z in exact merge order."""
     # Matches scikit-learn's _hc_cut tie-breaking behavior rather than scipy's cut_tree re-sorting.
     n = len(Z) + 1
     parent = list(range(n))
 
     def find(x):
-        """Returns the disjoint-set root of node x with path halving."""
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
@@ -72,7 +69,6 @@ def cut(Z, k):
 
 
 def fill(n, block):
-    """Assembles a symmetric n x n distance matrix by evaluating only the lower triangle in memory-bounded blocks."""
     D = np.empty((n, n))
     for i0, i1 in common.blocks(n, common._rows_for(n, 1)):
         B = block(i0, i1)
@@ -82,7 +78,6 @@ def fill(n, block):
 
 
 def ucr_size(ucr_dir, name):
-    """Counts total series across TRAIN and TEST .ts files without parsing numerical values, for size filtering."""
     n = 0
     for part in ("TRAIN", "TEST"):
         path = os.path.join(ucr_dir, name, "%s_%s.ts" % (name, part))
@@ -97,7 +92,6 @@ def ucr_size(ucr_dir, name):
 
 
 def evaluate(job):
-    """Runs all eligible clustering baselines on one (UCR dataset, configuration) pair and returns its result rows."""
     name, cfg, args = job
     data = common.load_ucr(args.ucr_dir, name, args.spartan_repo)
     if data is None:
@@ -119,11 +113,9 @@ def evaluate(job):
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
-        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def guarded(method, form, fn):
-        """Isolates per-method failures into an error row so remaining methods still complete."""
         try:
             fn()
         except Exception as exc:
@@ -139,7 +131,6 @@ def evaluate(job):
             )
 
     def cluster(method, form, block, t_fit):
-        """Evaluates 10-run mean FasterPAM k-medoids and complete-linkage hierarchical clustering on one distance matrix."""
         t = common.timer()
         D = fill(n, block)
         seconds = t_fit + t()
@@ -174,7 +165,6 @@ def evaluate(job):
     if cfg["first_w"] and cfg["k"] == common.W_MAIN:
 
         def kmeans():
-            """Evaluates 10-run mean k-means directly on the raw z-normalized series."""
             t = common.timer()
             res = np.mean(
                 [
@@ -195,7 +185,6 @@ def evaluate(job):
         guarded("-", "-", kmeans)
 
     def online(theta):
-        """Encodes the stream with Online SPARTAN at angle threshold theta and clusters all distance forms."""
         method = "online_t%g" % theta
         t = common.timer()
         rep = encoder(cfg, m, warmup, ring, theta).encode(frames)
@@ -233,7 +222,6 @@ def evaluate(job):
         guarded("online_t%g" % theta, "-", lambda: online(theta))
 
     def offline():
-        """Evaluates the single-epoch offline variant by warming up on all series before encoding the second copy."""
         t = common.timer()
         off_frames = np.vstack([X, X]).reshape(-1)
         off = encoder(cfg, m, n, max(16, n), common.THETA).encode(off_frames)
@@ -256,7 +244,6 @@ def evaluate(job):
     guarded("offline", "-", offline)
 
     def spartan(method, fit_on):
-        """Fits reference offline SPARTAN on fit_on and evaluates clustering on both MINDIST and symbolic L1."""
         t = common.timer()
         clf = common.spartan_fit(repo, fit_on, cfg)
         W = common.spartan_words(clf, X)
@@ -275,7 +262,6 @@ def evaluate(job):
     guarded("spartan_static", "-", lambda: spartan("spartan_static", X[:warmup]))
 
     def their(method, metric, form):
-        """Fits a reference baseline on X and evaluates clustering on the lower triangle of its distance matrix."""
         t = common.timer()
         dist = common.their_model(repo, method, cfg, metric, X, y)
         t_fit = t()
@@ -287,7 +273,6 @@ def evaluate(job):
             guarded(method, form, lambda: their(method, metric, form))
 
     def sax_family(method):
-        """Fits pSAX or cSAX cutlines on X and evaluates clustering on both MINDIST and symbolic L1."""
         t = common.timer()
         if method == "psax":
             cutlines = psax_csax.psax_fit(X, cfg["k"], cfg["alpha"], common.SEED)
@@ -314,7 +299,6 @@ def evaluate(job):
 
 
 def main():
-    """Parses CLI arguments, filters UCR datasets by size, and dispatches Task 2."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--ucr-dir", **common.from_env("UCR_DIR"))

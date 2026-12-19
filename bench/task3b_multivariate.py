@@ -26,7 +26,6 @@ ALARMS = (0.5, 1.0, 2.0)
 
 
 def screen(items):
-    """Filters multivariate series by scanning raw bytes to retain those with d <= MAX_D, length <= MAX_LEN, and at least one anomaly."""
     kept, wide, long_, clean = [], 0, 0, 0
     for name, path in items:
         with open(path, "rb") as f:
@@ -46,18 +45,15 @@ def screen(items):
 
 
 def load_series(path):
-    """Loads multivariate channel values and binary anomaly labels following the TSB-AD CSV layout."""
     df = pd.read_csv(path).dropna()
     return df.iloc[:, :-1].values.astype(float), df.iloc[:, -1].astype(int).to_numpy()
 
 
 def znormed(Xw):
-    """Z-normalizes each channel slice of every window independently, matching the C library's znorm_row."""
     return common.znorm(Xw)
 
 
 def encoder(warmup, ring):
-    """Instantiates an Online SPARTAN encoder with per-window z-normalization enabled for multivariate channels."""
     return osp.Encoder(
         WINDOW,
         W,
@@ -72,7 +68,6 @@ def encoder(warmup, ring):
 
 
 def encode(Xw, warmup, ring):
-    """Encodes strided multivariate windows by prepending warm-up windows to fit the initial basis before streaming."""
     rows = np.concatenate([Xw[:warmup], Xw])
     # Flatten to (rows * WINDOW, d) so stride=WINDOW reconstructs the exact window boundaries in C.
     frames = rows.transpose(0, 2, 1).reshape(-1, Xw.shape[1])
@@ -83,12 +78,10 @@ def encode(Xw, warmup, ring):
 
 
 def recut(rep, Zf, e, idx):
-    """Projects and quantizes z-normalized windows Zf[idx] into epoch e's basis and symbolic dictionary."""
     return t3.digitize(Zf[idx] @ rep.epochs[e]["basis"].T, rep.epochs[e])
 
 
 def check(rep, Zf):
-    """Verifies that Python-side re-quantization reproduces the C library's words up to floating-point boundary ties."""
     words, ep = rep.words.astype(np.int64), rep.epoch_of
     for e in np.unique(ep):
         ix = np.flatnonzero(ep == e)
@@ -105,11 +98,9 @@ def check(rep, Zf):
 
 
 def kth_shared(rep, Zf, k_nn):
-    """Computes k-th nearest cross-epoch L1 symbolic distances for a single shared-basis multivariate stream."""
     words, ep = rep.words.astype(np.int64), rep.epoch_of
 
     def word_of(e, idx):
-        """Returns words for window indices idx expressed in epoch e's basis and dictionary."""
         out = words[idx].copy()
         later = ep[idx] != e
         if later.any():
@@ -120,7 +111,6 @@ def kth_shared(rep, Zf, k_nn):
 
 
 def kth_per_channel(reps, Zs, k_nn):
-    """Computes k-th nearest cross-epoch L1 distances over concatenated per-channel words, evaluating each channel in its earlier epoch."""
     eps = np.stack([r.epoch_of for r in reps], axis=1)
     change = np.any(np.diff(eps, axis=0) != 0, axis=1)
     seg = np.concatenate([[0], np.cumsum(change)])
@@ -129,7 +119,6 @@ def kth_per_channel(reps, Zs, k_nn):
     cache = {}
 
     def letters(c, e, idx):
-        """Returns cached channel-c words for indices idx re-quantized into epoch e."""
         if (c, e) not in cache:
             start = np.flatnonzero(eps[:, c] == e)[0]
             cache[c, e] = (
@@ -140,7 +129,6 @@ def kth_per_channel(reps, Zs, k_nn):
         return L[idx - start]
 
     def word_of(s, idx):
-        """Returns horizontally concatenated per-channel words for indices idx in segment s's epoch tuple."""
         parts = []
         for c in range(len(reps)):
             e = eps[first[s], c]
@@ -155,23 +143,20 @@ def kth_per_channel(reps, Zs, k_nn):
 
 
 def events_of(label):
-    """Extracts contiguous anomaly intervals as (start, end) pairs with end exclusive."""
     edge = np.diff(np.concatenate([[0], label, [0]]))
     return list(zip(np.flatnonzero(edge == 1), np.flatnonzero(edge == -1)))
 
 
 def caught(score, events, n_alarms, order_tie):
-    """Checks for each anomaly event whether at least one of its points falls within the top n_alarms scores."""
     rank = np.lexsort(
         (order_tie, -score)
-    )  # Highest scores first; break ties deterministically
+    )
     flag = np.zeros(len(score), bool)
     flag[rank[:n_alarms]] = True
     return np.array([flag[a:b].any() for a, b in events])
 
 
 def prepared(X, stride):
-    """Extracts strided windows, per-channel z-normalizations, and shared streaming parameters for both methods."""
     Xw = np.ascontiguousarray(
         np.lib.stride_tricks.sliding_window_view(X, WINDOW, axis=0)[::stride]
     )
@@ -190,7 +175,6 @@ def prepared(X, stride):
 
 
 def shared(p):
-    """Encodes all channels jointly in one Online SPARTAN basis and returns its k-th neighbor anomaly scores."""
     rep = encode(p["Xw"], p["warmup"], p["ring"])
     Zf = p["Z"].reshape(
         len(p["Xw"]), -1
@@ -200,7 +184,6 @@ def shared(p):
 
 
 def per_channel(p):
-    """Encodes each channel with an independent Online SPARTAN stream and scores anomalies on concatenated words."""
     d = p["Xw"].shape[1]
     reps = [encode(p["Xw"][:, c : c + 1], p["warmup"], p["ring"]) for c in range(d)]
     Zs = [p["Z"][:, c] for c in range(d)]
@@ -213,7 +196,6 @@ METHODS = (("shared", shared), ("per_channel", per_channel))
 
 
 def evaluate(job):
-    """Evaluates shared vs. per-channel encoding on one multivariate series and saves per-event detection tables."""
     name, cfg, args = job
     repo = args.spartan_repo
     X, label = load_series(os.path.join(args.tsb_dir, name))
@@ -224,7 +206,6 @@ def evaluate(job):
     rows, scores = [], {}
 
     def add(method, form, metric, value, seconds=0.0):
-        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     add("-", "-", "channels", d)
@@ -243,7 +224,6 @@ def evaluate(job):
 
     events = events_of(label)
     add("-", "-", "events", len(events))
-    # Shared deterministic tie-breaker so paired event-detection comparisons remain unbiased.
     tie = np.random.default_rng(common.SEED).permutation(n)
     table = {}
     for q in ALARMS:
@@ -267,7 +247,6 @@ def evaluate(job):
 
 
 def main():
-    """Parses CLI arguments, screens eligible multivariate series, and dispatches Task 3b."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--tsb-dir", **common.from_env("TSB_AD_M"))

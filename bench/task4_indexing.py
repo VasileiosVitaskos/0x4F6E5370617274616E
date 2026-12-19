@@ -19,12 +19,10 @@ TASK = "task4"
 
 ALPHAS = (2, 4, 8, 16)
 
-# Word lengths 4..10 matching the reference TLB evaluation grid (eval_tlb.py).
 WORDS = tuple(range(4, 11))
 
 MAIN = (8, 4)
 
-# DAA parameter matching the reference TLB script (eval_tlb.py:136).
 LAM = 0.5
 
 THETA = 35.0
@@ -43,19 +41,16 @@ OFFLINE_THETA = 89.9
 
 
 def configs(profile):
-    """Builds the (word_length, alphabet_size) evaluation grid for part ucr: 1 setting for quick, or 28 for full."""
     grid = [MAIN] if profile == "quick" else [(w, a) for a in ALPHAS for w in WORDS]
     return [common.config(w, a, LAM, True, True) for w, a in grid]
 
 
 def tlb_ratio(LB, ED):
-    """Computes pairwise Tightness of Lower Bound (LB / ED), treating 0 / 0 as 1.0 per eval_tlb.py."""
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where((LB == 0) & (ED == 0), 1.0, LB / ED)
 
 
 def prune(LB, ED):
-    """Simulates exact 1-NN lower-bound pruning by scanning candidates in ascending LB order until the next LB reaches the best true distance."""
     order = np.argsort(LB, axis=1, kind="stable")
     Ls, Es = (
         np.take_along_axis(LB, order, axis=1),
@@ -70,7 +65,6 @@ def prune(LB, ED):
 
 
 def evaluate_ucr(job):
-    """Evaluates test-by-test TLB and exact test-against-train 1-NN pruning on one (UCR dataset, configuration) pair."""
     name, cfg, args = job
     data = common.load_ucr(args.ucr_dir, name, args.spartan_repo)
     if data is None:
@@ -87,11 +81,9 @@ def evaluate_ucr(job):
     rows, methods = [], []
 
     def add(method, form, metric, value, seconds=0.0):
-        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def guarded(method, fn):
-        """Isolates per-method failures into an error row so remaining methods still complete."""
         try:
             fn()
         except Exception as exc:
@@ -106,7 +98,6 @@ def evaluate_ucr(job):
     frames = stream.reshape(-1)
 
     def online():
-        """Encodes the stream with Online SPARTAN and registers its three lower-bound distance forms."""
         method = "online_t%g" % THETA
         t = common.timer()
         rep = encoder(cfg, m, warmup, ring, THETA).encode(frames)
@@ -129,7 +120,6 @@ def evaluate_ucr(job):
             )
 
     def offline():
-        """Encodes the dataset in a single offline epoch (ring past stream end) and registers its lower-bound evaluator."""
         off_frames = np.vstack([X_tr, X_tr, X_te]).reshape(-1)
         t = common.timer()
         off = encoder(cfg, m, n_tr, 2 * n_tr + n_te + 1, OFFLINE_THETA).encode(
@@ -151,7 +141,6 @@ def evaluate_ucr(job):
         )
 
     def spartan(method, fit_on):
-        """Fits reference offline SPARTAN on fit_on and registers its MINDIST evaluators."""
         t = common.timer()
         clf = common.spartan_fit(repo, fit_on, cfg)
         W_tr, W_te = common.spartan_words(clf, X_tr), common.spartan_words(clf, X_te)
@@ -166,7 +155,6 @@ def evaluate_ucr(job):
         )
 
     def sax():
-        """Registers reference SAX MINDIST evaluators for test-by-test TLB and test-against-train pruning."""
         t = common.timer()
         on_te = common.their_model(
             repo, "sax", cfg, "sax_mindist", X_te, np.zeros(n_te)
@@ -183,7 +171,6 @@ def evaluate_ucr(job):
         )
 
     def sfa():
-        """Fits reference SFA on training series and registers its MINDIST evaluators."""
         t = common.timer()
         words, W_tr, bp = common.sfa_fit(repo, cfg, X_tr)
         W_te = words(X_te)
@@ -206,7 +193,6 @@ def evaluate_ucr(job):
         guarded("sfa", sfa)
 
     def score_pruning(method, form, query, seconds, viol):
-        """Runs exact 1-NN pruning on test-against-train and records read fraction, errors, and total violations."""
         t = common.timer()
         LB = query()
         read, wrong = prune(LB, ED)
@@ -252,12 +238,10 @@ def evaluate_ucr(job):
 
 
 def windows(x):
-    """Extracts strided windows of length WINDOW and z-normalizes each row to match the C library's znorm_row."""
     return common.znorm(np.lib.stride_tricks.sliding_window_view(x, WINDOW)[::STRIDE])
 
 
 def evaluate_drift(job):
-    """Tracks TLB and cumulative indexing cost at CHECKPOINTS intervals for static, rebuilt-batch, and Online SPARTAN."""
     name, cfg, args = job
     if name.startswith("synthetic/"):
         x, _ = synthetic.make(name.split("/", 1)[1])
@@ -269,11 +253,9 @@ def evaluate_drift(job):
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
-        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def ours(n_points):
-        """Encodes the first n_points of the stream with Online SPARTAN at stride STRIDE."""
         return osp.Encoder(
             WINDOW,
             cfg["k"],
@@ -339,7 +321,6 @@ def evaluate_drift(job):
 
 
 def long_series(tsb_dir):
-    """Selects up to PER_FAMILY longest TSB-UAD series per family with length between MIN_WINDOWS and MAX_LEN."""
     need = WINDOW + STRIDE * (MIN_WINDOWS - 1)
     family = {}
     for name, path in t3.find_series("tsb-uad", tsb_dir):
@@ -351,7 +332,6 @@ def long_series(tsb_dir):
 
 
 def main():
-    """Parses CLI arguments and dispatches Task 4 for either UCR indexing (part ucr) or long drifting streams (part drift)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--part", choices=("ucr", "drift"), required=True)

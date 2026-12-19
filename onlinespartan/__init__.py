@@ -1,11 +1,3 @@
-"""Python ctypes binding for the Online SPARTAN C library (`csrc/`).
-
-Provides both a window-by-window streaming interface (`Stream`) and a
-whole-stream batch interface (`encode` / `Encoder`) returning an in-memory
-`Representation` with C-backed cross-epoch distance computation and
-CLI-compatible serialization.
-"""
-
 import ctypes
 import importlib.util
 import os
@@ -16,7 +8,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _library(built, installed):
-    """Locates the compiled shared library in the local build directory, falling back to the pip-installed package."""
     path = os.path.join(os.path.dirname(HERE), "build", built)
     if os.path.exists(path):
         return path
@@ -38,7 +29,6 @@ FILE_KEYS = ("input", "words", "out_dir", "pretty")
 
 
 class _Epoch(ctypes.Structure):
-    """ctypes mirror of the C epoch metadata struct."""
 
     _fields_ = [
         ("number", ctypes.c_long),
@@ -51,7 +41,6 @@ class _Epoch(ctypes.Structure):
 
 
 class _Step(ctypes.Structure):
-    """ctypes mirror of the per-window C step status struct."""
 
     _fields_ = [
         ("wrote_word", ctypes.c_int),
@@ -61,7 +50,6 @@ class _Step(ctypes.Structure):
 
 
 class _Stats(ctypes.Structure):
-    """ctypes mirror of the C run-summary diagnostics struct (angles in radians)."""
 
     _fields_ = [
         ("n_seen", ctypes.c_long),
@@ -81,7 +69,6 @@ class _Stats(ctypes.Structure):
 
 
 def _array(dtype):
-    """Builds a ctypes pointer type enforcing C-contiguous NumPy arrays of the requested dtype."""
     return np.ctypeslib.ndpointer(dtype=dtype, flags="C_CONTIGUOUS")
 
 
@@ -89,7 +76,6 @@ _loaded = {}
 
 
 def _lib(rebase):
-    """Loads and caches the C shared library for the selected rebasing mode, verifying ABI struct sizes."""
     if rebase in _loaded:
         return _loaded[rebase]
     if ctypes.sizeof(ctypes.c_long) != 8:
@@ -164,7 +150,6 @@ def _lib(rebase):
 
 
 def _epoch_dict(e):
-    """Converts a C _Epoch struct into a plain Python dictionary."""
     return dict(
         number=e.number,
         first_window=e.first_window,
@@ -176,7 +161,6 @@ def _epoch_dict(e):
 
 
 def settings_text(settings):
-    """Serializes a Python settings dictionary into C config-file text (mapping 'lamda' to 'lambda')."""
     if isinstance(settings, str):
         return settings
     lines = []
@@ -189,7 +173,6 @@ def settings_text(settings):
 
 
 def parse_settings(text):
-    """Parses C config-file text into a dictionary, decoding '# const' header lines as numbers."""
     out = {}
     for line in text.splitlines():
         if line.startswith("# const "):
@@ -205,10 +188,8 @@ def parse_settings(text):
 
 
 class Stream:
-    """Stateful window-by-window Online SPARTAN stream backed by the C library."""
 
     def __init__(self, settings="", rebase="pca"):
-        """Initializes a C stream instance with the given settings and rebasing mode ('pca' or 'oja')."""
         self._s = None  # Initialized first so __del__ remains safe if loading fails
         self._L = _lib(rebase)
         text = settings_text(settings)
@@ -228,14 +209,12 @@ class Stream:
         self._step = _Step()
 
     def settings_text(self):
-        """Returns the fully resolved settings text in the exact format written by the C CLI."""
         n = self._L.spartan_stream_settings(self._s, None, 0)
         buf = ctypes.create_string_buffer(n + 1)
         self._L.spartan_stream_settings(self._s, buf, n + 1)
         return buf.value.decode()
 
     def settings(self):
-        """Returns the resolved settings as a dictionary, excluding CLI-only file keys."""
         return {
             k: v
             for k, v in parse_settings(self.settings_text()).items()
@@ -243,7 +222,6 @@ class Stream:
         }
 
     def push(self, window):
-        """Feeds one flattened window (d * window points) to the C stream and returns (word, r, epoch)."""
         x = np.ascontiguousarray(window, dtype=np.float64)
         if x.shape != (self.m,):
             raise ValueError(
@@ -266,7 +244,6 @@ class Stream:
         return word, r, epoch
 
     def dictionary(self):
-        """Returns the active epoch's eigenvalues, bit allocations, alphabet sizes, and breakpoint table."""
         ev = np.zeros(self.k)
         bits = np.zeros(self.k, dtype=C_INT)
         alphabet = np.zeros(self.k, dtype=C_INT)
@@ -280,25 +257,21 @@ class Stream:
         )
 
     def basis(self):
-        """Returns the active epoch's orthonormal basis matrix (k, m), one component per row."""
         v = np.zeros(self.k * self.m)
         self._L.spartan_stream_basis(self._s, v)
         return v.reshape(self.k, self.m)
 
     def stats(self):
-        """Returns run-level diagnostic statistics from the C stream (angles in radians)."""
         st = _Stats()
         self._L.spartan_stream_stats(self._s, ctypes.byref(st))
         return {name: getattr(st, name) for name, _ in _Stats._fields_}
 
     def bytes(self):
-        """Returns the current heap memory footprint [bytes] held by the active C stream state."""
         f = self._L.spartan_stream_bytes
         f.argtypes, f.restype = [ctypes.c_void_p], ctypes.c_long
         return int(f(self._s))
 
     def close(self):
-        """Releases the underlying C stream state (idempotent)."""
         if self._s:
             self._L.spartan_stream_free(self._s)
             self._s = None
@@ -315,10 +288,8 @@ class Stream:
 
 
 class Representation:
-    """In-memory symbolic representation of an encoded stream, supporting cross-epoch lower bounds and CLI serialization."""
 
     def __init__(self, words, r, window, epochs, settings_text, stats=None):
-        """Stores encoded words, orthogonal residuals r, window indices, epoch metadata, and resolved settings."""
         self.words = words
         self.stats = stats
         self.r = r
@@ -336,7 +307,6 @@ class Representation:
         )
 
     def windows(self, rows, frames):
-        """Extracts raw channel-major windows for the given encoded row indices from the original input frames."""
         x = np.asarray(frames, dtype=np.float64)
         if x.ndim == 1:
             x = x[:, None]
@@ -347,7 +317,6 @@ class Representation:
         return np.ascontiguousarray(x[idx].transpose(0, 2, 1).reshape(len(starts), -1))
 
     def distance(self, q, c, form="search", frames=None, metric="mindist"):
-        """Computes pairwise cross-epoch distances between stored rows q and c under 'search', 'box', or 'join'."""
         forms = {"search": 0, "box": 1, "join": 2}
         if form not in forms:
             raise ValueError("form must be search, box or join, not %r" % form)
@@ -380,7 +349,6 @@ class Representation:
         )
 
     def query(self, windows, c=None, metric="mindist"):
-        """Computes distances between live raw query windows and stored candidate rows c, projecting each query into its candidate's epoch."""
         x = np.ascontiguousarray(windows, dtype=np.float64)
         if x.ndim == 1:
             x = x[None, :]
@@ -391,7 +359,6 @@ class Representation:
         return self._matrix(0, metric, "search", None, None, None, x, c, None)
 
     def _matrix(self, form_id, metric, form, wq, eq, rq, xq, c, xc):
-        """Dispatches a distance matrix computation to C (`spartan_distance_matrix`) for stored or live queries."""
         metrics = {"mindist": 0, "l1": 1, "both": 2}
         if metric not in metrics:
             raise ValueError("metric must be mindist, l1 or both, not %r" % metric)
@@ -441,7 +408,6 @@ class Representation:
         return (out[0], out[1]) if metric == "both" else out[0]
 
     def _tables(self):
-        """Flattens and caches all epoch bases, breakpoint tables, and alphabet sizes for C distance calls."""
         if not hasattr(self, "_tab"):
             self._tab = (
                 np.ascontiguousarray(
@@ -457,7 +423,6 @@ class Representation:
         return self._tab
 
     def save(self, out_dir):
-        """Writes words, epochs, dictionaries, bases, and settings to out_dir in the exact C CLI format."""
         os.makedirs(out_dir, exist_ok=True)
         k = self.words.shape[1]
         with open(os.path.join(out_dir, "words.csv"), "w") as f:
@@ -487,7 +452,6 @@ class Representation:
 
 
 def _write_dict(path, e):
-    """Serializes one epoch's symbolic dictionary to CSV matching the C CLI format."""
     max_a = e["bkpt"].shape[1]
     with open(path, "w") as f:
         f.write(
@@ -508,7 +472,6 @@ def _write_dict(path, e):
 
 
 def _write_basis(path, v):
-    """Serializes one epoch's orthonormal basis matrix to CSV matching the C CLI format."""
     k, m = v.shape
     with open(path, "w") as f:
         f.write("dir" + "".join(",v%d" % i for i in range(m)) + "\n")
@@ -520,7 +483,6 @@ DBL_MAX = np.finfo(np.float64).max
 
 
 def load(out_dir):
-    """Loads a saved CLI or Representation directory back into memory without recomputing any statistics."""
     text = open(os.path.join(out_dir, "settings.cfg")).read()
     res = parse_settings(text)
     k = int(res["components"])
@@ -559,7 +521,6 @@ def load(out_dir):
 
 
 def _read_dict(path, k, max_a):
-    """Reads one epoch's symbolic dictionary CSV back into NumPy arrays."""
     ev = np.zeros(k)
     bits = np.zeros(k, dtype=C_INT)
     alphabet = np.zeros(k, dtype=C_INT)
@@ -575,7 +536,6 @@ def _read_dict(path, k, max_a):
 
 
 def encode(frames, settings="", rebase="pca"):
-    """Encodes an entire 1D or 2D stream inside the C library (stopping only at epoch boundaries) and returns a Representation."""
     x = np.asarray(frames, dtype=np.float64)
     if x.ndim == 1:
         x = x[:, None]
@@ -624,15 +584,12 @@ def encode(frames, settings="", rebase="pca"):
 
 
 class Encoder:
-    """Reusable high-level encoder enforcing explicit (window, components, total_bits) budgets."""
 
     def __init__(self, window, components, total_bits, rebase="pca", **settings):
-        """Stores encoding parameters (use 'lamda' for the DAA lambda keyword)."""
         self.rebase = rebase
         self.settings = dict(
             window=window, components=components, total_bits=total_bits, **settings
         )
 
     def encode(self, frames):
-        """Encodes frames using the stored configuration and returns a Representation."""
         return encode(frames, self.settings, rebase=self.rebase)

@@ -311,8 +311,7 @@ static int load_lines(FILE *f, Config *cfg, RunOptions *run) {
 
   cfg->lr =
       cfg->step /
-      cfg->m; // Scale step by window length m because z-normalized windows
-              // have norm sqrt(m), making raw projections scale with m
+      cfg->m;
   cfg->theta_threshold = cfg->theta_threshold_deg * SPARTAN_DEG_TO_RAD;
   cfg->stride = (stride == UNSET) ? cfg->m_time : (int)stride;
   cfg->total_bits = (total_bits == UNSET) ? 2 * cfg->k : (int)total_bits;

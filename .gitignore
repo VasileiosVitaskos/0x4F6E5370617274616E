@@ -1,14 +1,11 @@
-# build products
 build/
 *.egg-info/
 __pycache__/
 *.pyc
 
-# Python environments
 .venv/
 venv/
 
-# generated or downloaded data, rebuilt by make data or fetched again
 tests/*/data/
 tests/*/ref/
 tests/*/truth/
@@ -16,14 +13,9 @@ tests/real/
 tests/*/out/
 tests/golden/_run/
 
-# experiment results and scratch
 out/
 /res/
 
-# datasets and the authors' repo, kept inside the repo but never committed
 /data/
 /external/
 scratch/
-
-# run logs
-*.log

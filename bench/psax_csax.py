@@ -14,7 +14,6 @@ Licensed under GPL v3.
 
 import numpy as np
 
-# Spread threshold below which a window is only mean-centered (matches timeseries2symbol.m).
 NORM_THRESH = 0.001
 
 # Compatibility alias for NumPy 2.x (which renamed np.trapz to np.trapezoid).
@@ -22,23 +21,19 @@ _trapz = getattr(np, "trapezoid", None) or np.trapz
 
 
 def _round(x):
-    """Rounds half-away-from-zero to match MATLAB's round() rather than NumPy's round-to-even."""
     return np.sign(x) * np.floor(np.abs(x) + 0.5)
 
 
 def _std(x):
-    """Computes sample standard deviation (ddof=1) to match MATLAB's std()."""
     return float(np.std(x, ddof=1)) if len(x) > 1 else 0.0
 
 
 def _iqr(x):
-    """Computes interquartile range using MATLAB's midpoint percentile rule ('hazen')."""
     q75, q25 = np.percentile(x, [75, 25], method="hazen")
     return float(q75 - q25)
 
 
 def znorm(windows):
-    """Z-normalizes each window independently (ddof=1), only centering windows below NORM_THRESH."""
     X = np.asarray(windows, dtype=float)
     mean = X.mean(axis=1, keepdims=True)
     sd = X.std(axis=1, ddof=1, keepdims=True)
@@ -47,7 +42,6 @@ def znorm(windows):
 
 
 def paa(windows, w):
-    """Computes Piecewise Aggregate Approximation of each window, using exact fractional splits when w does not divide m."""
     X = np.asarray(windows, dtype=float)
     n, m = X.shape
     if m == w:
@@ -58,13 +52,11 @@ def paa(windows, w):
 
 
 def letters(windows, w, cutlines):
-    """Maps raw windows to 0-based SAX symbol indices via per-window z-norm, PAA, and cutline binning."""
     P = paa(znorm(windows), w)
     return np.searchsorted(np.asarray(cutlines), P, side="right")
 
 
 def mindist(Wq, Wc, cutlines, m):
-    """Computes the exact SAX MINDIST lower bound for arbitrary learned cutlines in 100-query blocks."""
     cut = np.asarray(cutlines, dtype=float)
     a = len(cut) + 1
     gap = np.zeros((a, a))
@@ -82,7 +74,6 @@ def mindist(Wq, Wc, cutlines, m):
 
 
 def _ksdensity_epanechnikov(y, npoints):
-    """Evaluates MATLAB's Epanechnikov kernel density estimate on a uniform grid using O(n) prefix sums."""
     y = np.sort(np.asarray(y, dtype=float))
     n = len(y)
     sig = min(_std(y), _iqr(y) / 1.34)
@@ -103,7 +94,6 @@ def _ksdensity_epanechnikov(y, npoints):
 
 
 def _kmeanspp(X, k, rng):
-    """Selects k initial 1D quantizer codewords using one seeded k-means++ pass matching MATLAB."""
     X = np.asarray(X, dtype=float)
     C = [X[int(_round(rng.random() * (len(X) - 1)))]]
     L = np.zeros(len(X), dtype=int)
@@ -119,7 +109,6 @@ def _kmeanspp(X, k, rng):
 
 
 def _lloydmax(f, x, ncodewords, init):
-    """Refines quantization cutlines via up to 100 Lloyd-Max iterations over a discrete PDF grid."""
     tol, tol2 = 1e-7, np.finfo(float).eps * (x[-1] - x[0])
     C = np.array(init, dtype=float)
     prev_C = np.zeros(ncodewords)
@@ -166,7 +155,6 @@ def _lloydmax(f, x, ncodewords, init):
 
 
 def psax_fit(train_windows, w, alphabet, seed=0):
-    """Learns pSAX cutlines from training windows via Epanechnikov KDE, seeded k-means++, and Lloyd-Max."""
     T = paa(znorm(train_windows), w).ravel(order="F")
     f, x = _ksdensity_epanechnikov(T, np.asarray(train_windows).size)
     rng = np.random.default_rng(seed)
@@ -176,7 +164,6 @@ def psax_fit(train_windows, w, alphabet, seed=0):
 
 
 def _gaussfun(x, d, bw):
-    """Computes a Gaussian-kernel weighted mean over neighbors using a 1001-entry lookup table."""
     ns = 1000
     xs = np.linspace(0.0, bw * bw, ns + 1)
     kfun = np.exp(-xs / (2.0 * bw * bw))
@@ -185,7 +172,6 @@ def _gaussfun(x, d, bw):
 
 
 def _meanshift(points, multi_factor, rng):
-    """Finds 1D density modes via seeded Gaussian Mean-Shift clustering matching HGMeanShiftCluster.m."""
     P = np.asarray(points, dtype=float)
     n = len(P)
     sig = min(_std(P), _iqr(P) / 1.34)
@@ -220,7 +206,6 @@ def _meanshift(points, multi_factor, rng):
                 if merge >= 0:
                     nc, no = len(mine), len(members[merge])
                     members[merge] = sorted(set(members[merge]) | set(mine))
-                    # Matches HGMeanShiftCluster.m merge update weighting the last two means.
                     centres[merge] = mean * nc / (nc + no) + old * no / (nc + no)
                 else:
                     centres.append(mean)
@@ -231,7 +216,6 @@ def _meanshift(points, multi_factor, rng):
 
 
 def csax_fit(train_windows, w, seed=0, multi_factor=4.0):
-    """Learns data-driven cSAX cutlines halfway between sorted Mean-Shift centers, falling back to 3-letter SAX if 1 cluster."""
     T = paa(znorm(train_windows), w).ravel(order="F")
     rng = np.random.default_rng(seed)
     centres = _meanshift(T, multi_factor, rng)

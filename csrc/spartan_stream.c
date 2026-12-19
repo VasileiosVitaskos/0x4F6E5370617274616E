@@ -159,7 +159,7 @@ static int promote_basis(OjaPCA *frozen, OjaPCA *cand, ProjRing *r,
       cand->v[last * m + i] = -cand->v[last * m + i];
     for (int row = 0; row < r->count; row++)
       r->buf[row * k + last] = -r->buf[row * k + last];
-    pring_refresh(r); // the sums went stale with the column
+    pring_refresh(r);
     compute_breakpoints(r->buf, r->count, k, alphabet, bkpt);
     say(log, "flip,%ld,%d\n", at, last);
   }
@@ -452,8 +452,6 @@ SpartanStream *spartan_stream_open(const char *settings, FILE *log) {
 }
 
 long spartan_stream_settings(const SpartanStream *s, char *buf, long cap) {
-  // open_memstream: a FILE* that writes into memory it grows itself, so
-  // config_dump, which prints to a FILE*, needs no change and no size guess
   char *text = NULL;
   size_t len = 0;
   FILE *f = open_memstream(&text, &len);
@@ -502,9 +500,6 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
     }
   }
 
-  // Center window by removing the running streaming mean. xc feeds Oja
-  // ONLY: Oja learns directions of spread, so it needs a centred input.
-  // Every word, cut point and PCA re-basing uses win itself (see project)
   rmean_update(&s->my_stats, win);
   for (int i = 0; i < cfg->m; i++) {
     xc[i] = win[i] - s->my_stats.mean[i];
@@ -534,9 +529,6 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
 
   oja_update(&s->oja_live, xc, cfg->lr);
 
-  // And the smoothed copy follows it. Oja never settles, so freezing one
-  // point of its wandering freezes the whole wander with it; the average
-  // cancels what the wandering adds.
   if (oja_blend(&s->oja_avg, &s->oja_live, cfg->beta) != 0) {
     say(log, "Error: oja_blend rejected its arguments\n");
     return -1;
@@ -708,8 +700,6 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
 #endif
             double new_score = 0.0;
 #ifndef STAGING_A
-            // warm_pca centres by the ring's own mean internally; the
-            // projections below are of the windows as stored, uncentred
             if (oja_copy_from(&s->oja_cand, &s->oja_avg) != 0)
               return -1;
             int pr = warm_pca(s->win_ring, s->win_count, cfg->m, &s->oja_cand);
@@ -889,8 +879,6 @@ int spartan_stream_push(SpartanStream *s, const double *window, int *word,
   }
 
   digitize(s->y, s->bkpt, cfg->k, s->alphabet_arr, word);
-  // The part of the window the word leaves out, from the same projection:
-  //   r = sqrt(|win|^2 - |y|^2)   [units of the window]
   if (resid) {
     double dd = dot_product(win, win, (size_t)cfg->m) -
                 dot_product(s->y, s->y, (size_t)cfg->k);
@@ -981,8 +969,6 @@ long spartan_stream_run(SpartanStream *s, int *words, double *resid,
       window[n] = s->n_seen - 1;
       n++;
     }
-    // Back to the caller while this epoch's dictionary and basis are the
-    // current ones: the next window could already be written by them
     if (step->opened_epoch)
       break;
   }

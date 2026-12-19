@@ -29,7 +29,6 @@ LAMBDA_METHODS = (
 )
 
 T = "online_t%d" % MAIN["theta"]
-# ONSPARTAN = online; OFFSPARTAN = same DAA and dictionary, PCA once on all of train, basis never renewed
 CD_L1 = (
     ("onspartan", T, "l1", "ONSPARTAN"),
     ("offspartan", "offline", "l1", "OFFSPARTAN"),
@@ -75,7 +74,6 @@ CURVE = (
 
 
 def parse_tag(tag):
-    """'w12_a4_l0.5' -> (12, 4, 0.5)."""
     w, a, lam = tag.split("_")
     return int(w[1:]), int(a[1:]), float(lam[1:])
 
@@ -85,7 +83,6 @@ def lambda_free(method):
 
 
 def load(paths, task=TASK, metric="acc"):
-    """{(dataset, w, alpha, lam|None, method, form): value of metric} over all files (cluster shards); lam None where it has no effect."""
     acc, datasets, configs = {}, set(), set()
     for path in paths:
         with open(path) as f:
@@ -111,7 +108,6 @@ def load(paths, task=TASK, metric="acc"):
 
 
 def values(acc, datasets, spec, w, alpha, lam):
-    """Accuracy of one (method, form) at a configuration, per dataset; nan where missing."""
     _, method, form, _ = spec
     a = 0 if method == "csax" else alpha
     l = None if lambda_free(method) else lam
@@ -119,19 +115,16 @@ def values(acc, datasets, spec, w, alpha, lam):
 
 
 def complete(table):
-    """Rows (datasets) where every column has a value, as the authors' scripts keep them."""
     return table[~np.isnan(table).any(axis=1)]
 
 
 
 def nemenyi_cd(k, n):
-    """Demšar's critical difference: q_alpha(k) * sqrt(k (k+1) / (6 n)), q from the studentized range / sqrt(2)."""
     q = studentized_range.ppf(1 - ALPHA_TEST, k, np.inf) / np.sqrt(2)
     return q * np.sqrt(k * (k + 1) / (6.0 * n))
 
 
 def cliques(ranks, cd):
-    """Maximal runs of rank-sorted methods whose spread is below cd (no significant difference), as (lo, hi) ranks."""
     r = np.sort(ranks)
     runs = []
     for i in range(len(r)):
@@ -146,14 +139,13 @@ def cliques(ranks, cd):
 
 
 def cd_layout(specs, table, name, out, tex=None):
-    """Writes <name>.csv (labels), <name>_leaders.csv, <name>_cliques.csv and <name>.tex. Returns files written."""
     data = complete(table)
     n, k = data.shape
     if n < 2:
         return []
     ranks = rankdata(-data, axis=1).mean(
         axis=0
-    )  # rank 1 = best accuracy; ties share the average rank
+    )
     cd = nemenyi_cd(k, n)
     p = friedmanchisquare(*data.T).pvalue
     bars = cliques(ranks, cd)
@@ -259,7 +251,6 @@ CD_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{pl
 
 
 def pairwise(xs, ys, x_spec, y_spec, out, tex=None):
-    """Writes pair_<x>_vs_<y>.csv and .tex; returns (files, summary row)."""
     keep = ~(np.isnan(xs) | np.isnan(ys))
     x, y = xs[keep], ys[keep]
     name = "pair_%s_vs_%s" % (x_spec[0], y_spec[0])
@@ -268,7 +259,7 @@ def pairwise(xs, ys, x_spec, y_spec, out, tex=None):
     win, tie, loss = int(np.sum(y > x)), int(np.sum(y == x)), int(np.sum(y < x))
     p = (
         wilcoxon(x, y).pvalue if np.any(x != y) else 1.0
-    )  # ties are dropped (zero_method 'wilcox')
+    )
     files = [
         _write(
             out, name + ".csv", [dict(x="%.6f" % a, y="%.6f" % b) for a, b in zip(x, y)]
@@ -323,7 +314,6 @@ PAIR_TEX = r"""\providecommand{\taskoneout}{}%% paper: \newcommand{\taskoneout}{
 
 
 def curve(acc, datasets, out):
-    """Writes acc_vs_bits.csv (bits, one column per method) and .tex, over the datasets complete at every point."""
     w = MAIN["w"]
     cols = {
         s[0]: [values(acc, datasets, s, w, a, lam) for a, lam in CURVE_PAIRS]

@@ -38,7 +38,6 @@ MULTI = ["correlation/change", "correlation/none"] + [
 
 
 def settings(d=1, warmup=WARMUP, ring=WARMUP, theta=THETA):
-    """Builds the Online SPARTAN parameter dictionary for d-channel streaming."""
     return dict(
         window=WINDOW,
         components=W,
@@ -54,14 +53,12 @@ def settings(d=1, warmup=WARMUP, ring=WARMUP, theta=THETA):
 
 
 def encode(x, rebase="pca", **kw):
-    """Encodes an entire stream in C using the requested rebasing mode ('pca' or 'oja') and returns (Representation, seconds)."""
     t = common.timer()
     rep = osp.encode(x, settings(x.shape[1] if x.ndim == 2 else 1, **kw), rebase=rebase)
     return rep, t()
 
 
 def state_bytes(x, rebase):
-    """Measures the C streaming state footprint [bytes] during warm-up and in steady state immediately after warm-up."""
     d = x.shape[1] if x.ndim == 2 else 1
     frames = x.reshape(len(x), d)
     with osp.Stream(osp.settings_text(settings(d)), rebase=rebase) as s:
@@ -72,7 +69,6 @@ def state_bytes(x, rebase):
 
 
 def epoch_bytes(rep):
-    """Computes the external metadata footprint [bytes] added by each epoch (dictionary plus basis for Type 0 and Type 2 epochs)."""
     k, m = rep.epochs[0]["basis"].shape
     dictionary = (
         k * 8
@@ -83,17 +79,14 @@ def epoch_bytes(rep):
 
 
 def znormed_windows(x):
-    """Extracts strided windows of length WINDOW and z-normalizes each row to match the C library's znorm_row."""
     return common.znorm(np.lib.stride_tricks.sliding_window_view(x, WINDOW)[::STRIDE])
 
 
 def exact_basis(Z):
-    """Computes the exact top-W principal directions of the centered recent windows via SVD."""
     return np.linalg.svd(Z - Z.mean(axis=0), full_matrices=False)[2][:W]
 
 
 def evaluate_uni(job):
-    """Evaluates per-window latency, memory footprint, batch-rebuild cost, and subspace-tracking accuracy on one long univariate stream."""
     name, cfg, args = job
     x = (
         synthetic.make(name.split("/", 1)[1])[0]
@@ -103,7 +96,6 @@ def evaluate_uni(job):
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
-        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     rep, seconds = encode(x)
@@ -119,7 +111,6 @@ def evaluate_uni(job):
         add("online_t%g_%s" % (THETA, rebase), "-", "state_bytes_warmup", warm)
         add("online_t%g_%s" % (THETA, rebase), "-", "state_bytes", steady)
 
-    # This times fitting alone (a conservative lower bound, excluding full-index re-encoding).
     t_all = t_ring = 0.0
     moments = rep.epochs[1:]
     timed = (
@@ -187,12 +178,10 @@ def evaluate_uni(job):
 
 
 def evaluate_multi(job):
-    """Evaluates joint vs. per-channel epoch detection on correlation shifts and measures latency/memory scaling across channel counts."""
     name, cfg, args = job
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
-        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     kind, what = name.split("/")
@@ -238,7 +227,6 @@ def evaluate_multi(job):
 
 
 def main():
-    """Parses CLI arguments and dispatches Task 5 for either univariate streaming trade-offs (part uni) or multivariate scaling (part multi)."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--part", choices=("uni", "multi"), required=True)

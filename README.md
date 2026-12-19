@@ -14,26 +14,70 @@
   <img alt="status"     src="https://img.shields.io/badge/status-research%20prototype-39FF14?style=flat-square&labelColor=0D1117">
 </p>
 
+SPARTAN turns a time series into a short word by projecting it onto its principal
+components and quantising each coordinate, spending more alphabet on the directions
+that carry more variance. It assumes a corpus: one pass over everything, one PCA, one
+dictionary.
 
-## Overview
+A stream has no corpus. It arrives one window at a time, it never ends, and the
+directions that mattered an hour ago may not matter now. Online SPARTAN keeps the
+representation current without revisiting the stream, and keeps the lower bound
+intact across every change it makes.
 
-SPARTAN [1] is a data-adaptive symbolic approximation for time series. A series
-is projected onto its principal components, and each coordinate is quantised
-with an alphabet whose size depends on the variance of the corresponding
-direction. The method assumes a static collection: the principal components and
-the dictionary are computed once, over all available data.
+## The method
 
-This repository contains Online SPARTAN, a symbolic representation for
-unbounded time-series streams. The representation is maintained as windows
-arrive, without revisiting past data, and the distance between symbolic words
-remains a lower bound of the Euclidean distance when the underlying subspace is
-updated.
+The stream is cut into windows of fixed length. Each window is optionally
+z-normalised and treated as one point in the space of windows.
 
-The scope of the library is the representation itself: the encoding of windows
-into words, the dictionaries, and the distances between words. Similarity
-search, classification, clustering and anomaly detection are not part of the
-method; the evaluation applies established downstream algorithms to the words
-and uses their accuracy as a measure of representation quality.
+**Epochs.** The representation is organised in epochs. An epoch fixes a basis
+of `components` principal directions and a dictionary: the number of bits of
+each position and the cut points that map a coordinate to a symbol. Within an
+epoch every window is projected onto the basis and each coordinate is
+quantised with the dictionary, so all words of an epoch are directly
+comparable. Each word is stored with its epoch and with the norm of the part of
+the window that the basis does not represent.
+
+**Warm-up.** The first `warmup` windows produce no words. They give epoch 0: its
+basis is the exact PCA of these windows, the bit budget `total_bits` is split
+across the positions according to the variance of each direction (as in
+SPARTAN, with `lambda` pulling towards an even split), and the cut points are
+quantiles of the projected warm-up windows.
+
+**Tracking.** After the warm-up, every window updates an online estimate of the
+principal subspace (Oja's rule on the window centred by a running mean,
+smoothed over time and re-orthonormalised periodically). The words are always
+written with the basis of the current epoch, not with the moving estimate. The
+estimate is only used to measure how far the data has moved: the largest
+principal angle between the estimate and the epoch basis.
+
+**New epochs.** A new epoch opens in two cases.
+
+- Type 1: the variance of the directions has changed enough that a different
+  bit split would describe the recent windows better. This is checked once
+  every `ring_window` windows. The basis is kept and
+  only the split and the cut points are rebuilt, from the windows of a ring
+  buffer of the last `ring_window` windows.
+- Type 2: the largest principal angle exceeds `theta_threshold_deg`. The new
+  basis is the exact PCA of the windows in the ring buffer, and the dictionary
+  is rebuilt from their projections.
+
+Opening an epoch costs memory proportional to the ring buffer only; earlier
+windows are never revisited, and earlier words are never rewritten.
+
+**Distances across epochs.** Two words of the same epoch are compared with the
+MINDIST of SPARTAN. Two words of different epochs are compared in the older of
+the two epochs, in one of three forms: `search` cuts the later window again
+with the basis and dictionary of the older epoch; `box` carries the region of
+the later word into the older epoch through the map between the two bases and
+adds the stored norm of the part outside the basis; `join` bounds that part
+from the words alone. `box` and `join` require z-normalised windows. In every form the result is a lower bound of the Euclidean
+distance between the two windows.
+
+**Scope.** The library provides the representation itself: the encoding of
+windows into words, the dictionaries, and the distances between words.
+Similarity search, classification, clustering and anomaly detection are not
+part of the method; the evaluation applies established downstream algorithms
+to the words and uses their accuracy as a measure of representation quality.
 
 ## Requirements
 

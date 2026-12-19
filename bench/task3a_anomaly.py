@@ -18,16 +18,12 @@ import onlinespartan as osp  # noqa: E402
 
 TASK = "task3a"
 
-# Reference SPARTAN anomaly-detection parameters (configs/spartan_anomaly.json).
 WINDOW, W, ALPHA, LAM = 100, 16, 16, 0.5
 
-# Number of neighbors for k-th largest distance anomaly scoring (eval_anomaly.py:121).
 K_NN = 50
 
-# Maximum series length evaluated, matching the reference benchmark protocol (main.py:117).
 MAX_LEN = 10**6
 
-# Standard TSB-UAD benchmark collections (main.py:84).
 TSB_UAD = (
     "Occupancy",
     "SensorScope",
@@ -53,7 +49,6 @@ ANOMALY = re.compile(rb",\s*1(\.0*)?\s*(\r?\n|$)")
 
 
 def find_series(archive, root, only=None):
-    """Discovers univariate series files for TSB-UAD or TSB-AD-U, optionally filtered by collection or filename."""
     if archive == "tsb-uad":
         items = [
             ("%s/%s" % (col, f), os.path.join(root, col, f))
@@ -78,7 +73,6 @@ def find_series(archive, root, only=None):
 
 
 def screen(items):
-    """Filters series by scanning raw bytes to retain only those within MAX_LEN that contain at least one anomaly."""
     kept, long_, clean = [], 0, 0
     for name, path in items:
         with open(path, "rb") as f:
@@ -93,7 +87,6 @@ def screen(items):
 
 
 def load_series(path):
-    """Loads raw univariate values and binary anomaly labels following the reference eval_anomaly.py reader."""
     df = pd.read_csv(path).dropna()
     x = df.iloc[:, 0:-1].values.astype(float)
     if x.shape[1] != 1:
@@ -102,30 +95,24 @@ def load_series(path):
 
 
 def strided(x, stride):
-    """Extracts contiguous strided windows of length WINDOW along with their starting point indices."""
     v = np.lib.stride_tricks.sliding_window_view(x, WINDOW)[::stride]
     return np.ascontiguousarray(v), np.arange(len(v)) * stride
 
 
 def point_scores(win_scores, starts, n):
-    """Maps window-level anomaly scores to point-level scores via center interpolation and MinMax scaling."""
-    # At stride=1, this reproduces the reference padding in knn.py:281-288.
     s = np.interp(np.arange(n, dtype=float), starts + WINDOW // 2, win_scores)
     return MinMaxScaler().fit_transform(s.reshape(-1, 1)).ravel()
 
 
 def their_knn(repo, X, metric):
-    """Computes k-th nearest neighbor anomaly scores using the reference KNN detector (method='largest')."""
     return common.their_knn(repo, X, metric, min(K_NN, len(X) - 1))
 
 
 def their_metrics(repo, score, label):
-    """Evaluates point-level anomaly scores with reference VUS-PR/VUS-ROC (buffer 2*WINDOW) and AUC-PR/AUC-ROC."""
     return common.their_anomaly_metrics(repo, score, label, WINDOW)
 
 
 def digitize(Y, e):
-    """Quantizes projected coordinates Y against epoch e's breakpoints, matching the C library's digitize()."""
     return np.stack(
         [
             np.searchsorted(e["bkpt"][j, : e["alphabet"][j] - 1], Y[:, j], side="left")
@@ -136,12 +123,10 @@ def digitize(Y, e):
 
 
 def kth_epochs(word_of, ep, n_epochs, k_nn):
-    """Computes each window's k_nn-th nearest L1 symbolic distance by evaluating cross-epoch pairs in the older epoch."""
     n = len(ep)
     best = np.full((n, k_nn), np.inf)
 
     def merge(rows, d):
-        """Retains the k_nn smallest candidate distances per window across epoch comparisons."""
         if d.shape[1] < k_nn:
             d = np.hstack([d, np.full((len(d), k_nn - d.shape[1]), np.inf)])
         best[rows] = np.partition(np.hstack([best[rows], d]), k_nn - 1, axis=1)[
@@ -164,12 +149,10 @@ def kth_epochs(word_of, ep, n_epochs, k_nn):
                 .fit(WL)
                 .kneighbors(WS, n_neighbors=min(k_nn, len(L)))[0],
             )
-    # The k-th smallest distance is invariant to tie-breaking, matching the reference KNN score.
     return best.max(axis=1)
 
 
 def encoder(warmup, ring, theta):
-    """Instantiates an Online SPARTAN encoder on raw (unnormalized) windows so level and amplitude anomalies persist."""
     return osp.Encoder(
         WINDOW,
         W,
@@ -184,7 +167,6 @@ def encoder(warmup, ring, theta):
 
 
 def evaluate(job):
-    """Evaluates Online SPARTAN and all anomaly-detection baselines on one univariate series."""
     name, cfg, args = job
     repo = args.spartan_repo
     raw, label = load_series(os.path.join(args.tsb_dir, name))
@@ -194,7 +176,6 @@ def evaluate(job):
     n = len(raw)
     if n < WINDOW + args.stride * (W + 4):
         return [common.row(TASK, name, cfg, error="too short for %d windows" % (W + 4))]
-    # Reference baselines use whole-series z-normalization (eval_anomaly.py:110); ours uses raw windows to avoid lookahead.
     X, starts = strided((raw - raw.mean()) / sd, args.stride)
     Xr = strided(raw, args.stride)[0]
     n_win = len(X)
@@ -205,18 +186,15 @@ def evaluate(job):
     rows = []
 
     def add(method, form, metric, value, seconds=0.0):
-        """Appends one formatted measurement row to this job's result list."""
         rows.append(common.row(TASK, name, cfg, method, form, metric, value, seconds))
 
     def scored(method, form, win_scores, seconds):
-        """Converts window scores to point scores and records all four anomaly-detection metrics."""
         for metric, value in their_metrics(
             repo, point_scores(win_scores, starts, n), label
         ).items():
             add(method, form, metric, value, seconds)
 
     def guarded(method, fn):
-        """Isolates per-method failures into an error row so remaining methods still complete."""
         try:
             fn()
         except Exception as exc:
@@ -231,7 +209,6 @@ def evaluate(job):
     frames = np.vstack([Xr[:warmup], Xr]).reshape(-1)
 
     def online(theta):
-        """Encodes the stream with Online SPARTAN at threshold theta and scores anomalies via cross-epoch L1 KNN."""
         method = "online_t%g" % theta
         t = common.timer()
         rep = encoder(warmup, ring, theta).encode(frames)
@@ -256,7 +233,6 @@ def evaluate(job):
                     )
 
         def word_of(e, idx):
-            """Returns words for window indices idx expressed in epoch e's basis and dictionary."""
             out = words[idx].copy()
             later = ep[idx] != e
             if later.any():
@@ -277,7 +253,6 @@ def evaluate(job):
         guarded("online_t%g" % theta, lambda: online(theta))
 
     def offline():
-        """Evaluates the single-epoch offline variant by warming up on all windows before encoding the second copy."""
         t = common.timer()
         off = encoder(n_win, max(16, n_win), common.THETA).encode(
             np.vstack([Xr, Xr]).reshape(-1)
@@ -289,7 +264,6 @@ def evaluate(job):
     guarded("offline", offline)
 
     def spartan(method, fit_on):
-        """Fits reference offline SPARTAN on fit_on and scores anomalies via L1 KNN on its symbolic words."""
         t = common.timer()
         clf = common.spartan_fit(repo, fit_on, cfg)
         scored(method, "l1", their_knn(repo, common.spartan_words(clf, X), "l1"), t())
@@ -298,7 +272,6 @@ def evaluate(job):
     guarded("spartan_static", lambda: spartan("spartan_static", X[:warmup]))
 
     def their_words(method):
-        """Encodes all strided windows with reference SAX or SFA and scores anomalies via L1 KNN."""
         t = common.timer()
         scored(
             method,
@@ -311,7 +284,6 @@ def evaluate(job):
     guarded("sfa", lambda: their_words("sfa"))
 
     def ed():
-        """Scores anomalies directly on the z-normalized windows using exact Euclidean KNN."""
         t = common.timer()
         scored("ed", "-", their_knn(repo, X, "minkowski"), t())
 
@@ -320,7 +292,6 @@ def evaluate(job):
 
 
 def main():
-    """Parses CLI arguments, screens eligible univariate series, and dispatches Task 3a."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     common.add_common_args(ap)
     ap.add_argument("--archive", choices=("tsb-uad", "tsb-ad-u"), required=True)

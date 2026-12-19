@@ -70,16 +70,6 @@ OUT = os.path.join("tests", "tsb")
 
 
 def signal(n, periods, amps, drift, seed):
-    """Sum of the periodic parts, noise-free.
-
-    drift is None, or dict(part=i, to=P): period i slides linearly from its
-    value to P over the n frames. Built from the PHASE, the running sum of
-    the frequency, rather than as cos(2 pi t / P(t)): with a period that
-    changes, the second form jumps and folds, the first is a smooth chirp.
-
-    Pure: everything comes in as arguments, so batch_truth.py can rebuild
-    exactly this from a .meta.json.
-    """
     rng = np.random.default_rng(seed)
     t = np.arange(n, dtype=float)
     out = np.zeros(n)
@@ -94,8 +84,6 @@ def signal(n, periods, amps, drift, seed):
 
 
 def red_noise(n, rho, seed):
-    """AR(1) with coefficient rho, unit variance. A plain loop: a million
-    steps is under a second and needs nothing beyond numpy."""
     rng = np.random.default_rng(seed)
     w = rng.standard_normal(n) * np.sqrt(1.0 - rho * rho)
     e = np.empty(n)
@@ -106,9 +94,6 @@ def red_noise(n, rho, seed):
 
 
 def planted_directions(periods, m_time):
-    """The cosine and sine of each period on a window of m_time frames, mean
-    removed (z-norm removes it), orthonormalised. Takes the window as an
-    argument because the window is the C's setting, not this script's."""
     t = np.arange(m_time, dtype=float)
     rows = []
     for p in periods:
@@ -136,7 +121,6 @@ def write_one(name, drift, share):
     x = signal(N_FRAMES, PERIODS, AMPS, drift, SEED_SIGNAL)
     if share > 0.0:
         e = red_noise(N_FRAMES, RHO, SEED_NOISE)
-        # var(noise) / (var(signal) + var(noise)) = share
         x = x + e * np.sqrt(share / (1.0 - share) * x.var() / e.var())
 
     frames = os.path.join(OUT, "data", name + ".frames")

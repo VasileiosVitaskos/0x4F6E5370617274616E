@@ -1,12 +1,3 @@
-"""One LaTeX document with every figure and table in plots/out, laid out as in a two-column VLDB paper, to check them by eye.
-
-    python plots/preview.py
-    latexmk -pdf -pvc -cd plots/out/preview.tex     # compiles, opens the PDF, recompiles on every change
-
-The page has the paper's text block (506pt, columns of 241pt) and its frame drawn, so anything that sticks out shows; a figure wider than the page also says by how much, in red.
-For now every figure goes across the page, with a title; the final size is decided for the paper.
-"""
-
 import glob
 import os
 import re
@@ -167,7 +158,6 @@ RULES = (
 
 
 def title(task, base):
-    """The figure's title for the paper reader, from its file name; the file name itself when no rule fits."""
     for t, pattern, make in RULES:
         m = re.fullmatch(pattern, base)
         if t == task and m:

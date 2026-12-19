@@ -214,13 +214,9 @@ int oja_init(OjaPCA *p, int k, int m) {
     return -1;
   }
 
-  /* Start from k dense directions, pseudo-random with a fixed seed, made
-   orthonormal. An axis start is blind to data that lives off its k axes:
-   there V C = 0 and neither Oja nor warm_pca ever moves. A dense start
-   sees every direction; the fixed seed makes every run the same. */
   unsigned long long s = 0x9E3779B97F4A7C15ULL;
   for (int i = 0; i < k * m; i++) {
-    s ^= s << 13; /* xorshift64: a cheap, fixed sequence of 64-bit numbers */
+    s ^= s << 13;
     s ^= s >> 7;
     s ^= s << 17;
     p->v[i] = (double)(s >> 11) / 9007199254740992.0 -
@@ -809,8 +805,6 @@ int warm_pca(const double *X, int n, int m, OjaPCA *p) {
       energy += d * d;
     }
   double mu = 1e-9 * energy;
-  // No spread: every centred window is zero, so C = 0 and no direction beats
-  // another; keep the caller's basis
   if (energy <= WARM_PCA_FLAT * n * m) {
     free(A);
     free(old);

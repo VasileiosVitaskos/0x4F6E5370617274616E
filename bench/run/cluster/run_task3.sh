@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Task 3, full: 3a on TSB-UAD at strides 25 and 1 and on TSB-AD-U at stride 25, 3b on TSB-AD-M.
 source "$(dirname "$0")/../common.sh"
 need SPARTAN_REPO TSB_DIR TSB_AD_U TSB_AD_M
 W=${WORKERS:-120}

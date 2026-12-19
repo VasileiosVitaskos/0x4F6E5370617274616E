@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Synthetic streaming benchmarks with controlled subspace drift.
-
-Generates univariate and multivariate streams composed of J = 4 sinusoids
-whose frequencies define a known 8-dimensional window subspace, allowing
-controlled evaluation of epoch detection across stationary, gradual,
-abrupt, recurring, and cross-channel correlation-shift regimes.
-"""
 
 import numpy as np
 
@@ -25,7 +18,6 @@ SEGMENTS = dict(stationary="A", abrupt="ABC", recurring="ABAB")
 
 
 def frequencies(kind, n):
-    """Builds the per-point instantaneous frequency schedule and ground-truth change points for a drift regime."""
     if kind == "slow_drift":
         a, b = 1.0 / np.array(PERIODS["A"]), 1.0 / np.array(PERIODS["B"])
         s = np.linspace(0.0, 1.0, n)[:, None]
@@ -39,7 +31,6 @@ def frequencies(kind, n):
 
 
 def make(kind, n=N, seed=0):
-    """Generates a phase-continuous univariate synthetic stream with slowly varying amplitudes and additive noise."""
     if kind not in KINDS:
         raise ValueError("kind must be one of %s" % (KINDS,))
     rng = np.random.default_rng(seed)
@@ -56,7 +47,6 @@ def make(kind, n=N, seed=0):
 
 
 def make_correlation(d=2, n=N // 2, change=True, seed=0):
-    """Generates a multivariate stream where paired channels share a stationary source and flip sign at the midpoint."""
     if d < 2 or d % 2:
         raise ValueError("d must be even: channels come in pairs")
     rng = np.random.default_rng(seed)

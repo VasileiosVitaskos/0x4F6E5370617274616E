@@ -44,7 +44,6 @@ N_EXAMPLES = 3
 
 
 def retarget(tex):
-    """Task 1's template with task 3's folder macro and per-series wording."""
     return (
         tex.replace(r"\taskoneout", r"\taskthreeout")
         .replace("plots/out/task1/", "plots/out/task3/")
@@ -105,7 +104,6 @@ EXAMPLE_TEX = (
 
 
 def read(paths):
-    """Rows of task3a/task3b without errors, each with its group: (task, archive, stride)."""
     rows = []
     for path in paths:
         with open(path) as f:
@@ -137,7 +135,6 @@ def label(group):
 
 
 def table(rows, group, metric):
-    """{(series, method, form): value} of one group and metric."""
     return {
         (r["dataset"], r["method"], r["form"]): float(r["value"])
         for r in rows
@@ -173,7 +170,6 @@ def tex_table(out, name, what, head, body_rows):
 
 
 def summary(rows, group, specs, series, out, name):
-    """Mean of every score and of seconds per method, over series complete for every method."""
     vals = {
         sc: np.column_stack([column(table(rows, group, sc), series, s) for s in specs])
         for sc in SCORES
@@ -204,7 +200,6 @@ def summary(rows, group, specs, series, out, name):
 
 
 def length_gain(rows, group, series, out):
-    """ONSPARTAN - static per series against its windows, and the bins' means."""
     v = table(rows, group, "vus_pr")
     nw = column(table(rows, group, "n_windows"), series, ("", "-", "-"))
     diff = column(v, series, ON) - column(v, series, STATIC)
@@ -240,7 +235,6 @@ def length_gain(rows, group, series, out):
 
 
 def thetas(rows, group, series, out):
-    """VUS-PR, W/T/L against static and mean epochs for every theta that ran."""
     v = table(rows, group, "vus_pr")
     t1, t2 = table(rows, group, "epochs_t1"), table(rows, group, "epochs_t2")
     st = column(v, series, STATIC)
@@ -290,7 +284,6 @@ def thetas(rows, group, series, out):
 
 
 def votes(rows, out):
-    """One vote per series and alarm count: the method that caught more of its events; exact sign test on the non-tied series."""
     recs = []
     for q in ALARMS:
         cell = defaultdict(lambda: defaultdict(int))
@@ -335,7 +328,6 @@ def votes(rows, out):
 
 
 def examples(rows, tsb_dir, out):
-    """Up to N_EXAMPLES events (one per series) caught by the shared basis and missed per channel at one alarm count at least."""
     import task3b_multivariate as t3b
 
     pick = []
