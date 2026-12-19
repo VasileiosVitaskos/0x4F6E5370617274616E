@@ -19,3 +19,5 @@ out/
 /data/
 /external/
 scratch/
+
+*.log
