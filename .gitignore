@@ -24,3 +24,6 @@ out/
 /data/
 /external/
 scratch/
+
+# run logs
+*.log
