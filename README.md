@@ -126,15 +126,6 @@ each epoch.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/VasileiosVitaskos/0x4F6E5370617274616E/blob/lib/notebooks/OnspartanLibPresentation.ipynb)
 
-## Testing
-
-```bash
-make golden-check
-```
-
-Every file written by a set of fixed runs, for both variants and for the debug
-and optimised builds, is compared byte for byte against `tests/golden`.
-
 ## Evaluation
 
 The evaluation consists of the following tasks:
