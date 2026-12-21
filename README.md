@@ -6,12 +6,12 @@
 </p>
 
 <p align="center">
-  <img alt="language"   src="https://img.shields.io/badge/language-C11-39FF14?style=flat-square&labelColor=0D1117&logo=c&logoColor=39FF14">
-  <img alt="compiler"   src="https://img.shields.io/badge/gcc-13.4-39FF14?style=flat-square&labelColor=0D1117&logo=gnu&logoColor=39FF14">
-  <img alt="build"      src="https://img.shields.io/badge/build-make-39FF14?style=flat-square&labelColor=0D1117">
-  <img alt="tests"      src="https://img.shields.io/badge/tests-unit%20%7C%20golden%20%7C%20re--derivation-39FF14?style=flat-square&labelColor=0D1117">
-  <img alt="sanitizers" src="https://img.shields.io/badge/asan%20%7C%20ubsan-clean-39FF14?style=flat-square&labelColor=0D1117">
-  <img alt="status"     src="https://img.shields.io/badge/status-research%20prototype-39FF14?style=flat-square&labelColor=0D1117">
+  <img alt="language"     src="https://img.shields.io/badge/language-C11-33FF66?style=flat-square&labelColor=0A1F0D&logo=c&logoColor=33FF66">
+  <img alt="compiler"     src="https://img.shields.io/badge/gcc-13.4-33FF66?style=flat-square&labelColor=0A1F0D&logo=gnu&logoColor=33FF66">
+  <img alt="python"       src="https://img.shields.io/badge/python-3.9%2B%20%7C%20numpy-33FF66?style=flat-square&labelColor=0A1F0D&logo=python&logoColor=33FF66">
+  <img alt="dependencies" src="https://img.shields.io/badge/C%20core%20deps-libm%20only-33FF66?style=flat-square&labelColor=0A1F0D">
+  <img alt="variants"     src="https://img.shields.io/badge/variants-default%20%7C%20STAGING__A-33FF66?style=flat-square&labelColor=0A1F0D">
+  <img alt="sanitizers"   src="https://img.shields.io/badge/asan%20%7C%20ubsan-clean-33FF66?style=flat-square&labelColor=0A1F0D">
 </p>
 
 SPARTAN turns a time series into a short word by projecting it onto its principal
